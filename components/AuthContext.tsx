@@ -1,21 +1,18 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { SecureStorage, checkDeviceIntegrity } from "./SecureStorage";
 import { authApi, ApiError, type User } from "./api";
-
-/**
- * Key used to persist the JWT. The web app stores its token in an httpOnly
- * cookie, but a mobile client has no cookie jar, so we persist the JWT
- * ourselves via AsyncStorage.
- */
-const TOKEN_KEY = "fbc_session";
+import { Platform } from "react-native";
 
 interface AuthContextValue {
   user: User | null;
   token: string | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  isBiometricEnabled: boolean;
+  login: (email: string, password: string, useBiometric?: boolean) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  enableBiometric: (enabled: boolean) => Promise<void>;
+  checkSession: () => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -24,25 +21,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isBiometricEnabled, setIsBiometricEnabled] = useState(false);
+  const [deviceSecure, setDeviceSecure] = useState(true);
 
-  // Restore a persisted session on cold start. The stored token is validated
-  // against the backend so revoked/expired tokens are discarded immediately.
+  // Check device integrity on startup
+  useEffect(() => {
+    (async () => {
+      const integrity = await checkDeviceIntegrity();
+      setDeviceSecure(integrity.isSecure);
+      if (!integrity.isSecure) {
+        console.warn('[Security] Device integrity check failed:', integrity.warnings);
+      }
+    })();
+  }, []);
+
+  // Restore a persisted session on cold start with secure storage
   useEffect(() => {
     let cancelled = false;
 
     (async () => {
       try {
-        const stored = await AsyncStorage.getItem(TOKEN_KEY);
+        // Check session expiration first
+        const sessionExpired = await SecureStorage.isSessionExpired();
+        if (sessionExpired) {
+          await SecureStorage.clearAll();
+          if (!cancelled) setIsLoading(false);
+          return;
+        }
+
+        const stored = await SecureStorage.getAuthToken();
         if (!stored) return;
+
         const result = await authApi.me(stored);
         if (cancelled) return;
         setToken(stored);
         setUser(result?.user ?? null);
+        
+        // Check if biometric is enabled
+        const biometricEnabled = await SecureStorage.isBiometricEnabled();
+        setIsBiometricEnabled(biometricEnabled);
       } catch (error) {
         // Distinguish a server-reported invalid/expired token from a transient
         // network failure. Only the former clears the stored session.
         if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-          await AsyncStorage.removeItem(TOKEN_KEY);
+          await SecureStorage.clearAuthToken();
         } else {
           console.warn("[auth] Session restore failed (transient/none server-side), keeping token.", error);
         }
@@ -57,36 +79,105 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const persist = useCallback(async (jwt: string, profile: User) => {
-    await AsyncStorage.setItem(TOKEN_KEY, jwt);
+    await SecureStorage.setAuthToken(jwt);
+    await SecureStorage.setUserProfile(profile as Record<string, unknown>);
     setToken(jwt);
     setUser(profile);
   }, []);
 
   const login = useCallback(
-    async (email: string, password: string) => {
-      const result = await authApi.login(email, password);
+    async (email: string, password: string, useBiometric = false) => {
+      // Input validation
+      if (!email.trim() || !password) {
+        throw new Error("Email and password are required.");
+      }
+      
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(email.trim())) {
+        throw new Error("Invalid email format.");
+      }
+
+      const result = await authApi.login(email.trim(), password);
       await persist(result.token, result.user);
+      
+      // Enable biometric if requested and available
+      if (useBiometric) {
+        await SecureStorage.setBiometricEnabled(true);
+        setIsBiometricEnabled(true);
+      }
     },
     [persist]
   );
 
   const register = useCallback(
     async (name: string, email: string, password: string) => {
-      // Server always enforces broker role; the client does not transmit a role.
-      const result = await authApi.register(name, email, password);
+      // Input validation
+      if (!name.trim()) {
+        throw new Error("Name is required.");
+      }
+      if (!email.trim()) {
+        throw new Error("Email is required.");
+      }
+      if (password.length < 12) {
+        throw new Error("Password must be at least 12 characters.");
+      }
+      // Check password complexity
+      const hasUpper = /[A-Z]/.test(password);
+      const hasLower = /[a-z]/.test(password);
+      const hasNumber = /[0-9]/.test(password);
+      const hasSpecial = /[^A-Za-z0-9]/.test(password);
+      
+      if (!hasUpper || !hasLower || !hasNumber || !hasSpecial) {
+        throw new Error("Password must contain uppercase, lowercase, number, and special character.");
+      }
+
+      const result = await authApi.register(name.trim(), email.trim(), password);
       await persist(result.token, result.user);
     },
     [persist]
   );
 
   const logout = useCallback(async () => {
-    await AsyncStorage.removeItem(TOKEN_KEY);
+    await SecureStorage.clearAll();
     setToken(null);
     setUser(null);
+    setIsBiometricEnabled(false);
   }, []);
 
+  const enableBiometric = useCallback(async (enabled: boolean) => {
+    await SecureStorage.setBiometricEnabled(enabled);
+    setIsBiometricEnabled(enabled);
+  }, []);
+
+  const checkSession = useCallback(async () => {
+    const expired = await SecureStorage.isSessionExpired();
+    if (expired) {
+      await logout();
+      return false;
+    }
+    await SecureStorage.updateLastActivity();
+    return true;
+  }, [logout]);
+
+  // Warn if device is not secure
+  if (!deviceSecure && !isLoading) {
+    console.warn('[Security] Running on potentially compromised device');
+  }
+
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        isLoading,
+        isBiometricEnabled,
+        login,
+        register,
+        logout,
+        enableBiometric,
+        checkSession,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
