@@ -51,6 +51,7 @@ function decryptData(encryptedData: string, key: string): string {
 
 async function getEncryptionKey(): Promise<string> {
   let key = await SecureStore.getItemAsync('fbc_enc_key');
+  if (!key) {
     key = await generateEncryptionKey();
     await SecureStore.setItemAsync('fbc_enc_key', key, {
       keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
@@ -180,6 +181,7 @@ export const SecureStorage = {
 
   async getDeviceFingerprint(): Promise<string> {
     let fingerprint = await SecureStore.getItemAsync(STORAGE_KEYS.DEVICE_FINGERPRINT);
+    if (!fingerprint) {
       fingerprint = await Crypto.randomUUID();
       await SecureStore.setItemAsync(STORAGE_KEYS.DEVICE_FINGERPRINT, fingerprint, {
         keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
