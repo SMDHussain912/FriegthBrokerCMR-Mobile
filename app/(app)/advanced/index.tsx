@@ -1,8 +1,8 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, ViewStyle, TextStyle } from 'react-native';
 import { useSettingsStore, selectAdvancedSettings } from '@/store/settingsStore';
 import { useButtonPress } from '@/hooks/useAnimations';
-import { styles, palette } from '@/components/ui';
+import { styles as uiStyles, palette } from '@/components/ui';
 
 export default function AdvancedScreen() {
   const advancedSettings = useSettingsStore(selectAdvancedSettings);
@@ -22,92 +22,90 @@ export default function AdvancedScreen() {
   };
 
   return (
-    <ScrollView style={styles.scrollView} contentContainerStyle={styles.contentContainer}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Advanced</Text>
-        <Text style={styles.headerSubtitle}>Developer options and experimental features</Text>
+    <ScrollView style={localStyles.scrollView} contentContainerStyle={localStyles.contentContainer}>
+      <View style={localStyles.header}>
+        <Text style={localStyles.headerTitle}>Advanced</Text>
+        <Text style={localStyles.headerSubtitle}>Developer options and experimental features</Text>
       </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Developer Options</Text>
+      <View style={localStyles.section}>
+        <Text style={localStyles.sectionTitle}>Developer Options</Text>
 
-        <TouchableOpacity style={[styles.settingRow, devPress.animatedStyle]} onPress={() => setDeveloperMode(!advancedSettings.developerMode)} onPressIn={devPress.onPressIn} onPressOut={devPress.onPressOut}>
-          <View style={styles.settingIcon}>
+        <TouchableOpacity style={[localStyles.settingRow, devPress.animatedStyle]} onPress={() => setDeveloperMode(!advancedSettings.developerMode)} onPressIn={devPress.onPressIn} onPressOut={devPress.onPressOut}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>👨‍💻</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>Developer Mode</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>Developer Mode</Text>
+            <Text style={localStyles.settingDescription}>
               {advancedSettings.developerMode ? 'Enabled - experimental features visible' : 'Disabled'}
             </Text>
           </View>
           <Switch
             value={advancedSettings.developerMode}
-            onValueChange={() => {}}
-            onPress={() => setDeveloperMode(!advancedSettings.developerMode)}
+            onValueChange={(value) => setDeveloperMode(value)}
             thumbColor={advancedSettings.developerMode ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
-          <View style={styles.settingIcon}>
+        <TouchableOpacity style={localStyles.settingRow}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🔧</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>Feature Flags</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>Feature Flags</Text>
+            <Text style={localStyles.settingDescription}>
               {Object.values(advancedSettings.featureFlags).filter(Boolean).length} / {Object.keys(advancedSettings.featureFlags).length} enabled
             </Text>
           </View>
-          <Text style={styles.chevron}>›</Text>
+          <Text style={localStyles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
-          <View style={styles.settingIcon}>
+        <TouchableOpacity style={localStyles.settingRow}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🌐</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>API Endpoint</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>API Endpoint</Text>
+            <Text style={localStyles.settingDescription}>
               {advancedSettings.apiEndpoint.charAt(0).toUpperCase() + advancedSettings.apiEndpoint.slice(1)}
             </Text>
           </View>
-          <Text style={styles.chevron}>›</Text>
+          <Text style={localStyles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={[styles.settingRow, logPress.animatedStyle]} onPress={() => setLogLevel(cycleOption(advancedSettings.logLevel, logOptions))} onPressIn={logPress.onPressIn} onPressOut={logPress.onPressOut}>
-          <View style={styles.settingIcon}>
+        <TouchableOpacity style={[localStyles.settingRow, logPress.animatedStyle]} onPress={() => setLogLevel(cycleOption(advancedSettings.logLevel, logOptions))} onPressIn={logPress.onPressIn} onPressOut={logPress.onPressOut}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📝</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>Log Level</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>Log Level</Text>
+            <Text style={localStyles.settingDescription}>
               {advancedSettings.logLevel.charAt(0).toUpperCase() + advancedSettings.logLevel.slice(1)}
             </Text>
           </View>
-          <Text style={styles.chevron}>›</Text>
+          <Text style={localStyles.chevron}>›</Text>
         </TouchableOpacity>
       </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Experimental Features</Text>
+      <View style={localStyles.section}>
+        <Text style={localStyles.sectionTitle}>Experimental Features</Text>
 
-        {Object.entries(advancedSettings.featureFlags).map(([key, enabled]) => (
-          <TouchableOpacity key={key} style={styles.settingRow}>
-            <View style={styles.settingIcon}>
+        {Object.entries(advancedSettings.featureFlags as Record<string, boolean>).map(([key, enabled]) => (
+          <TouchableOpacity key={key} style={localStyles.settingRow}>
+            <View style={localStyles.settingIcon}>
               <Text style={{ fontSize: 20 }}>🧪</Text>
             </View>
-            <View style={styles.settingText}>
-              <Text style={styles.settingTitle}>{key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())}</Text>
-              <Text style={styles.settingDescription}>
+            <View style={localStyles.settingText}>
+              <Text style={localStyles.settingTitle}>{key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())}</Text>
+              <Text style={localStyles.settingDescription}>
                 {enabled ? 'Enabled' : 'Disabled'}
               </Text>
             </View>
             <Switch
               value={enabled}
-              onValueChange={() => {}}
-              onPress={() => toggleFeatureFlag(key)}
+              onValueChange={(value) => toggleFeatureFlag(key)}
               thumbColor={enabled ? palette.brand500 : palette.ink700}
               trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
             />
@@ -115,58 +113,58 @@ export default function AdvancedScreen() {
         ))}
       </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Debug Tools</Text>
+      <View style={localStyles.section}>
+        <Text style={localStyles.sectionTitle}>Debug Tools</Text>
 
-        <TouchableOpacity style={[styles.settingRow, diagPress.animatedStyle]} onPress={() => {
+        <TouchableOpacity style={[localStyles.settingRow, diagPress.animatedStyle]} onPress={() => {
           Alert.alert('Run Diagnostics', 'This will run system diagnostics and generate a report.', [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Run', onPress: runDiagnostics },
           ]);
         }} onPressIn={diagPress.onPressIn} onPressOut={diagPress.onPressOut}>
-          <View style={styles.settingIcon}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🔍</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>Run Diagnostics</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>Run Diagnostics</Text>
+            <Text style={localStyles.settingDescription}>
               Check system health and connectivity
             </Text>
           </View>
-          <Text style={styles.chevron}>›</Text>
+          <Text style={localStyles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
-          <View style={styles.settingIcon}>
+        <TouchableOpacity style={localStyles.settingRow}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📋</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>View Logs</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>View Logs</Text>
+            <Text style={localStyles.settingDescription}>
               View application logs
             </Text>
           </View>
-          <Text style={styles.chevron}>›</Text>
+          <Text style={localStyles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
-          <View style={styles.settingIcon}>
+        <TouchableOpacity style={localStyles.settingRow}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📊</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>Performance Monitor</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>Performance Monitor</Text>
+            <Text style={localStyles.settingDescription}>
               View real-time performance metrics
             </Text>
           </View>
-          <Text style={styles.chevron}>›</Text>
+          <Text style={localStyles.chevron}>›</Text>
         </TouchableOpacity>
       </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Danger Zone</Text>
+      <View style={localStyles.section}>
+        <Text style={localStyles.sectionTitle}>Danger Zone</Text>
 
-        <TouchableOpacity style={[styles.settingRow, resetPress.animatedStyle]} onPress={() => {
+        <TouchableOpacity style={[localStyles.settingRow, resetPress.animatedStyle]} onPress={() => {
           Alert.alert(
             'Reset All Settings',
             'This will reset all settings to their default values. This cannot be undone.',
@@ -176,64 +174,78 @@ export default function AdvancedScreen() {
             ]
           );
         }} onPressIn={resetPress.onPressIn} onPressOut={resetPress.onPressOut}>
-          <View style={styles.settingIcon}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>⚠️</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>Reset All Settings</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>Reset All Settings</Text>
+            <Text style={localStyles.settingDescription}>
               Restore all settings to defaults
             </Text>
           </View>
-          <Text style={[styles.chevron, { color: palette.fail400 }]}>›</Text>
+          <Text style={[localStyles.chevron, { color: palette.fail400 }]}>›</Text>
         </TouchableOpacity>
       </View>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>App Info</Text>
+      <View style={localStyles.section}>
+        <Text style={localStyles.sectionTitle}>App Info</Text>
 
-        <TouchableOpacity style={styles.settingRow}>
-          <View style={styles.settingIcon}>
+        <TouchableOpacity style={localStyles.settingRow}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📱</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>Version</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>Version</Text>
+            <Text style={localStyles.settingDescription}>
               1.0.0 (Build 2024.11.21)
             </Text>
           </View>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
-          <View style={styles.settingIcon}>
+        <TouchableOpacity style={localStyles.settingRow}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🆔</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>Device ID</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>Device ID</Text>
+            <Text style={localStyles.settingDescription}>
               {advancedSettings.deviceId.slice(0, 8)}...
             </Text>
           </View>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
-          <View style={styles.settingIcon}>
+        <TouchableOpacity style={localStyles.settingRow}>
+          <View style={localStyles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📄</Text>
           </View>
-          <View style={styles.settingText}>
-            <Text style={styles.settingTitle}>Licenses</Text>
-            <Text style={styles.settingDescription}>
+          <View style={localStyles.settingText}>
+            <Text style={localStyles.settingTitle}>Licenses</Text>
+            <Text style={localStyles.settingDescription}>
               View open source licenses
             </Text>
           </View>
-          <Text style={styles.chevron}>›</Text>
+          <Text style={localStyles.chevron}>›</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
+const localStyles = StyleSheet.create<{
+  scrollView: ViewStyle;
+  contentContainer: ViewStyle;
+  header: ViewStyle;
+  headerTitle: TextStyle;
+  headerSubtitle: TextStyle;
+  section: ViewStyle;
+  sectionTitle: TextStyle;
+  settingRow: ViewStyle;
+  settingIcon: ViewStyle;
+  settingText: ViewStyle;
+  settingTitle: TextStyle;
+  settingDescription: TextStyle;
+  chevron: TextStyle;
+}>({
   scrollView: {
     flex: 1,
     backgroundColor: palette.ink900,
