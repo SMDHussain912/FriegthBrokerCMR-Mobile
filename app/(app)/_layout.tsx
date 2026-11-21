@@ -68,6 +68,28 @@ export default function AppLayout() {
           headerRight: () => null,
         }}
       />
+      <Stack.Screen
+        name="crm/index"
+        options={{
+          title: "CRM",
+          headerRight: () => null,
+        }}
+      />
+      <Stack.Screen
+        name="tms/index"
+        options={{
+          title: "Operations",
+          headerRight: () => null,
+        }}
+      />
+      <Stack.Screen name="tms/[loadId]" options={{ title: "Load Operations" }} />
+      <Stack.Screen name="settings" options={{ title: "Settings" }} />
+      <Stack.Screen name="settings/security" options={{ title: "Security" }} />
+      <Stack.Screen name="settings/notifications" options={{ title: "Notifications" }} />
+      <Stack.Screen name="settings/appearance" options={{ title: "Appearance" }} />
+      <Stack.Screen name="settings/data" options={{ title: "Data & Sync" }} />
+      <Stack.Screen name="settings/privacy" options={{ title: "Privacy" }} />
+      <Stack.Screen name="settings/advanced" options={{ title: "Advanced" }} />
     </Stack>
   );
 }

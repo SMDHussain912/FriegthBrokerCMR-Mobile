@@ -164,7 +164,7 @@ export const styles = StyleSheet.create({
 });
 
 /** Colour-coded status pill used for load status and carrier vetting status. */
-export function StatusBadge({ status, style }: { status: string; style?: ViewStyle }) {
+export function StatusBadge({ status, style }: { status: string | undefined; style?: ViewStyle }) {
   const tone = badgeTone(status);
   return (
     <View
@@ -182,13 +182,13 @@ export function StatusBadge({ status, style }: { status: string; style?: ViewSty
       ]}
     >
       <Text style={{ color: tone.text, fontSize: 10, fontWeight: "700", letterSpacing: 0.6 }}>
-        {status.replace(/_/g, " ")}
+        {status ? status.replace(/_/g, " ") : "—"}
       </Text>
     </View>
   );
 }
 
-function badgeTone(status: string) {
+function badgeTone(status: string | undefined) {
   switch (status) {
     case "PASS":
     case "POSTED":
