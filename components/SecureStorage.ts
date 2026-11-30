@@ -1,11 +1,13 @@
 /**
- * Secure Storage for Mobile App - PRODUCTION HARDENED
- * 
- * Uses Expo's SecureStore for encrypted keychain/keystore storage
- * with additional application-level encryption for defense in depth.
+ * Secure Storage for Mobile App
+ *
+ * Uses Expo's hardware-backed SecureStore (Keychain / Android Keystore).
+ * Passcodes are salted & SHA-256 hashed via expo-crypto before storage.
+ * No custom XOR ciphers or hardcoded encryption keys.
  */
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
+import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 
 const STORAGE_KEYS = {
@@ -14,6 +16,8 @@ const STORAGE_KEYS = {
   USER_PROFILE: 'fbc_user_profile',
   CSRF_TOKEN: 'fbc_csrf_token',
   BIOMETRIC_ENABLED: 'fbc_biometric_enabled',
+  PASSCODE_HASH: 'fbc_passcode_hash',
+  PASSCODE_SALT: 'fbc_passcode_salt',
   LAST_ACTIVITY: 'fbc_last_activity',
   DEVICE_FINGERPRINT: 'fbc_device_fingerprint',
 } as const;
@@ -21,123 +25,100 @@ const STORAGE_KEYS = {
 const SESSION_TIMEOUT_MS = 8 * 60 * 60 * 1000;
 const BIOMETRIC_PROMPT_MESSAGE = 'Authenticate to access FreightBrokerCMR';
 
-async function generateEncryptionKey(): Promise<string> {
-  const randomBytes = await Crypto.getRandomBytesAsync(32);
-  return Array.from(randomBytes)
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-function encryptData(data: string, key: string): string {
-  let result = '';
-  for (let i = 0; i < data.length; i++) {
-    result += String.fromCharCode(
-      data.charCodeAt(i) ^ key.charCodeAt(i % key.length)
-    );
-  }
-  return btoa(result);
-}
-
-function decryptData(encryptedData: string, key: string): string {
-  const data = atob(encryptedData);
-  let result = '';
-  for (let i = 0; i < data.length; i++) {
-    result += String.fromCharCode(
-      data.charCodeAt(i) ^ key.charCodeAt(i % key.length)
-    );
-  }
-  return result;
-}
-
-async function getEncryptionKey(): Promise<string> {
-  let key = await SecureStore.getItemAsync('fbc_enc_key');
-  if (!key) {
-    key = await generateEncryptionKey();
-    await SecureStore.setItemAsync('fbc_enc_key', key, {
-      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    });
-  }
-  return key;
+function isNativeSecureStoreAvailable(): boolean {
+  return Platform.OS !== 'web';
 }
 
 export async function checkDeviceIntegrity(): Promise<{
   isSecure: boolean;
+  isEmulator: boolean;
+  isRooted: boolean | null;
   warnings: string[];
 }> {
   const warnings: string[] = [];
-  return { isSecure: warnings.length === 0, warnings };
+  let isRooted: boolean | null = null;
+  const isEmulator = Platform.OS !== 'web' && !Device.isDevice;
+
+  if (isEmulator) {
+    warnings.push('Running on an emulator/simulator');
+  }
+
+  if (Platform.OS !== 'web' && typeof Device.isRootedExperimentalAsync === 'function') {
+    try {
+      isRooted = await Device.isRootedExperimentalAsync();
+      if (isRooted) {
+        warnings.push('Device appears rooted or jailbroken');
+      }
+    } catch {
+      isRooted = null;
+      warnings.push('Unable to determine device root status');
+    }
+  } else if (Platform.OS === 'web') {
+    warnings.push('Hardware keystore and native root checks are unavailable on web');
+  }
+
+  return {
+    isSecure: isRooted !== true,
+    isEmulator,
+    isRooted,
+    warnings,
+  };
 }
 
 export const SecureStorage = {
   async setAuthToken(token: string): Promise<void> {
-    const key = await getEncryptionKey();
-    const encrypted = encryptData(token, key);
-    await SecureStore.setItemAsync(STORAGE_KEYS.AUTH_TOKEN, encrypted, {
+    if (!isNativeSecureStoreAvailable()) {
+      throw new Error('SecureStore is unavailable on this platform');
+    }
+    await SecureStore.setItemAsync(STORAGE_KEYS.AUTH_TOKEN, token, {
       keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      requireAuthentication: true,
-      authenticationPrompt: BIOMETRIC_PROMPT_MESSAGE,
     });
     await this.updateLastActivity();
   },
 
   async getAuthToken(): Promise<string | null> {
-    const encrypted = await SecureStore.getItemAsync(STORAGE_KEYS.AUTH_TOKEN, {
-      requireAuthentication: true,
+    if (!isNativeSecureStoreAvailable()) return null;
+    const biometric = await this.isBiometricEnabled();
+    return SecureStore.getItemAsync(STORAGE_KEYS.AUTH_TOKEN, {
+      requireAuthentication: biometric,
       authenticationPrompt: BIOMETRIC_PROMPT_MESSAGE,
     });
-    const key = await getEncryptionKey();
-    try {
-      return decryptData(encrypted, key);
-    } catch {
-      await this.clearAuthToken();
-      return null;
-    }
   },
 
   async clearAuthToken(): Promise<void> {
+    if (!isNativeSecureStoreAvailable()) return;
     await SecureStore.deleteItemAsync(STORAGE_KEYS.AUTH_TOKEN);
     await SecureStore.deleteItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
     await SecureStore.deleteItemAsync(STORAGE_KEYS.USER_PROFILE);
   },
 
   async setRefreshToken(token: string): Promise<void> {
-    const key = await getEncryptionKey();
-    const encrypted = encryptData(token, key);
-    await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, encrypted, {
+    if (!isNativeSecureStoreAvailable()) {
+      throw new Error('SecureStore is unavailable on this platform');
+    }
+    await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, token, {
       keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      requireAuthentication: true,
-      authenticationPrompt: BIOMETRIC_PROMPT_MESSAGE,
     });
   },
 
   async getRefreshToken(): Promise<string | null> {
-    const encrypted = await SecureStore.getItemAsync(STORAGE_KEYS.REFRESH_TOKEN, {
-      requireAuthentication: true,
-      authenticationPrompt: BIOMETRIC_PROMPT_MESSAGE,
-    });
-    const key = await getEncryptionKey();
-    try {
-      return decryptData(encrypted, key);
-    } catch {
-      await SecureStore.deleteItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
-      return null;
-    }
+    if (!isNativeSecureStoreAvailable()) return null;
+    return SecureStore.getItemAsync(STORAGE_KEYS.REFRESH_TOKEN);
   },
 
   async setUserProfile(profile: Record<string, unknown>): Promise<void> {
-    const key = await getEncryptionKey();
-    const encrypted = encryptData(JSON.stringify(profile), key);
-    await SecureStore.setItemAsync(STORAGE_KEYS.USER_PROFILE, encrypted, {
+    if (!isNativeSecureStoreAvailable()) return;
+    await SecureStore.setItemAsync(STORAGE_KEYS.USER_PROFILE, JSON.stringify(profile), {
       keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
     });
   },
 
   async getUserProfile(): Promise<Record<string, unknown> | null> {
-    const encrypted = await SecureStore.getItemAsync(STORAGE_KEYS.USER_PROFILE);
-    const key = await getEncryptionKey();
+    if (!isNativeSecureStoreAvailable()) return null;
+    const raw = await SecureStore.getItemAsync(STORAGE_KEYS.USER_PROFILE);
+    if (!raw) return null;
     try {
-      const decrypted = decryptData(encrypted, key);
-      return JSON.parse(decrypted);
+      return JSON.parse(raw) as Record<string, unknown>;
     } catch {
       await SecureStore.deleteItemAsync(STORAGE_KEYS.USER_PROFILE);
       return null;
@@ -145,44 +126,93 @@ export const SecureStorage = {
   },
 
   async setCSRFToken(token: string): Promise<void> {
+    if (!isNativeSecureStoreAvailable()) return;
     await SecureStore.setItemAsync(STORAGE_KEYS.CSRF_TOKEN, token, {
       keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
     });
   },
 
   async getCSRFToken(): Promise<string | null> {
+    if (!isNativeSecureStoreAvailable()) return null;
     return SecureStore.getItemAsync(STORAGE_KEYS.CSRF_TOKEN);
   },
 
   async setBiometricEnabled(enabled: boolean): Promise<void> {
+    if (!isNativeSecureStoreAvailable()) return;
     await SecureStore.setItemAsync(STORAGE_KEYS.BIOMETRIC_ENABLED, String(enabled));
   },
 
   async isBiometricEnabled(): Promise<boolean> {
+    if (!isNativeSecureStoreAvailable()) return false;
     const value = await SecureStore.getItemAsync(STORAGE_KEYS.BIOMETRIC_ENABLED);
     return value === 'true';
   },
 
+  async setAppPasscode(passcode: string): Promise<void> {
+    if (!isNativeSecureStoreAvailable()) {
+      throw new Error('SecureStore is unavailable on this platform');
+    }
+    if (!/^\d{4,8}$/.test(passcode)) {
+      throw new Error('Passcode must be 4 to 8 digits');
+    }
+    const salt = Crypto.randomUUID();
+    const digest = await Crypto.digestStringAsync(
+      Crypto.CryptoDigestAlgorithm.SHA256,
+      `${salt}:${passcode}`
+    );
+    await SecureStore.setItemAsync(STORAGE_KEYS.PASSCODE_SALT, salt, {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
+    await SecureStore.setItemAsync(STORAGE_KEYS.PASSCODE_HASH, digest, {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
+  },
+
+  async verifyAppPasscode(passcode: string): Promise<boolean> {
+    if (!isNativeSecureStoreAvailable()) return false;
+    const salt = await SecureStore.getItemAsync(STORAGE_KEYS.PASSCODE_SALT);
+    const storedHash = await SecureStore.getItemAsync(STORAGE_KEYS.PASSCODE_HASH);
+    if (!salt || !storedHash) return false;
+    const digest = await Crypto.digestStringAsync(
+      Crypto.CryptoDigestAlgorithm.SHA256,
+      `${salt}:${passcode}`
+    );
+    return digest === storedHash;
+  },
+
+  async clearAppPasscode(): Promise<void> {
+    if (!isNativeSecureStoreAvailable()) return;
+    await SecureStore.deleteItemAsync(STORAGE_KEYS.PASSCODE_SALT);
+    await SecureStore.deleteItemAsync(STORAGE_KEYS.PASSCODE_HASH);
+  },
+
   async updateLastActivity(): Promise<void> {
+    if (!isNativeSecureStoreAvailable()) return;
     await SecureStore.setItemAsync(STORAGE_KEYS.LAST_ACTIVITY, String(Date.now()));
   },
 
   async isSessionExpired(): Promise<boolean> {
+    if (!isNativeSecureStoreAvailable()) return false;
     const lastActivity = await SecureStore.getItemAsync(STORAGE_KEYS.LAST_ACTIVITY);
+    if (!lastActivity) return true;
     const elapsed = Date.now() - parseInt(lastActivity, 10);
-    return elapsed > SESSION_TIMEOUT_MS;
+    return Number.isNaN(elapsed) || elapsed > SESSION_TIMEOUT_MS;
   },
 
   async clearAll(): Promise<void> {
+    if (!isNativeSecureStoreAvailable()) return;
     await Promise.all(
-      Object.values(STORAGE_KEYS).map(key => SecureStore.deleteItemAsync(key))
+      Object.values(STORAGE_KEYS).map((key) => SecureStore.deleteItemAsync(key))
     );
   },
 
   async getDeviceFingerprint(): Promise<string> {
+    if (!isNativeSecureStoreAvailable()) {
+      return `web-${Crypto.randomUUID()}`;
+    }
     let fingerprint = await SecureStore.getItemAsync(STORAGE_KEYS.DEVICE_FINGERPRINT);
     if (!fingerprint) {
-      fingerprint = await Crypto.randomUUID();
+      fingerprint = Crypto.randomUUID();
       await SecureStore.setItemAsync(STORAGE_KEYS.DEVICE_FINGERPRINT, fingerprint, {
         keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
       });

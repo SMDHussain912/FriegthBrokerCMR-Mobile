@@ -1,12 +1,48 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } from 'react-native';
 import { useSettingsStore, selectDataSettings } from '@/store/settingsStore';
+import { useAuth } from '@/components/AuthContext';
+import { request } from '@/components/api';
+import { clearOfflineQueue, flushOfflineQueue, listQueuedMutations } from '@/services/offlineSync';
 import { useButtonPress } from '@/hooks/useAnimations';
-import { styles, palette } from '@/components/ui';
+import { styles as uiStyles, palette } from '@/components/ui';
 
 export default function DataScreen() {
+  const { token } = useAuth();
   const dataSettings = useSettingsStore(selectDataSettings);
   const { setAutoSync, setSyncInterval, setWifiOnly, setImageQuality, setCacheSize, setOfflineRetention, clearCache, exportData } = useSettingsStore();
+  const [queueCount, setQueueCount] = useState(0);
+  const [conflictCount, setConflictCount] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+
+  const refreshQueue = useCallback(async () => {
+    const items = await listQueuedMutations();
+    setQueueCount(items.length);
+    setConflictCount(items.filter((i) => i.status === 'conflict').length);
+  }, []);
+
+  useEffect(() => {
+    refreshQueue();
+  }, [refreshQueue]);
+
+  async function handleSyncNow() {
+    if (!token || syncing) return;
+    setSyncing(true);
+    try {
+      const outcome = await flushOfflineQueue(async (item) => {
+        await request(item.path, {
+          method: item.method,
+          body: item.body,
+          token,
+          idempotencyKey: item.idempotencyKey,
+        });
+      });
+      await refreshQueue();
+      Alert.alert('Offline Sync', `Synced: ${outcome.synced}, Conflicts: ${outcome.conflicts}, Remaining: ${outcome.remaining}`);
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const syncOptions = ['realtime', 5, 15, 30, 60] as const;
   const cacheOptions = ['small', 'medium', 'large', 'unlimited'] as const;
@@ -33,7 +69,7 @@ export default function DataScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Synchronization</Text>
 
-        <TouchableOpacity style={[styles.settingRow, autoSyncPress.animatedStyle]} onPress={() => setAutoSync(!dataSettings.autoSync)} onPressIn={autoSyncPress.onPressIn} onPressOut={autoSyncPress.onPressOut}>
+        <TouchableOpacity style={[styles.settingRow, autoSyncPress.animatedStyle]} onPress={() => setAutoSync(!dataSettings.autoSync)} onPressIn={autoSyncPress.onPressIn} onPressOut={autoSyncPress.onPressOut} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>☁️</Text>
           </View>
@@ -45,14 +81,13 @@ export default function DataScreen() {
           </View>
           <Switch
             value={dataSettings.autoSync}
-            onValueChange={() => {}}
-            onPress={() => setAutoSync(!dataSettings.autoSync)}
+            onValueChange={(value) => setAutoSync(value)}
             thumbColor={dataSettings.autoSync ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} onPress={() => setSyncInterval(cycleOption(dataSettings.syncInterval, syncOptions))}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🔄</Text>
           </View>
@@ -65,7 +100,20 @@ export default function DataScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={[styles.settingRow, wifiPress.animatedStyle]} onPress={() => setWifiOnly(!dataSettings.wifiOnly)} onPressIn={wifiPress.onPressIn} onPressOut={wifiPress.onPressOut}>
+        <TouchableOpacity style={styles.settingRow} onPress={handleSyncNow}>
+          <View style={styles.settingIcon}>
+            <Text style={{ fontSize: 20 }}>📤</Text>
+          </View>
+          <View style={styles.settingText}>
+            <Text style={styles.settingTitle}>{syncing ? 'Syncing Queue…' : 'Sync Offline Queue Now'}</Text>
+            <Text style={styles.settingDescription}>
+              {queueCount} queued · {conflictCount} conflicts
+            </Text>
+          </View>
+          <Text style={styles.chevron}>›</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={[styles.settingRow, wifiPress.animatedStyle]} onPress={() => setWifiOnly(!dataSettings.wifiOnly)} onPressIn={wifiPress.onPressIn} onPressOut={wifiPress.onPressOut} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📶</Text>
           </View>
@@ -77,8 +125,7 @@ export default function DataScreen() {
           </View>
           <Switch
             value={dataSettings.wifiOnly}
-            onValueChange={() => {}}
-            onPress={() => setWifiOnly(!dataSettings.wifiOnly)}
+            onValueChange={(value) => setWifiOnly(value)}
             thumbColor={dataSettings.wifiOnly ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -88,7 +135,7 @@ export default function DataScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Storage</Text>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} onPress={() => setCacheSize(cycleOption(dataSettings.cacheSize, cacheOptions))}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📦</Text>
           </View>
@@ -101,7 +148,7 @@ export default function DataScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} onPress={() => setImageQuality(cycleOption(dataSettings.imageQuality, qualityOptions))}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🖼️</Text>
           </View>
@@ -114,7 +161,7 @@ export default function DataScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} onPress={() => setOfflineRetention(cycleOption(dataSettings.offlineRetention, retentionOptions))}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📅</Text>
           </View>
@@ -132,9 +179,9 @@ export default function DataScreen() {
         <Text style={styles.sectionTitle}>Data Management</Text>
 
         <TouchableOpacity style={[styles.settingRow, clearCachePress.animatedStyle]} onPress={() => {
-          Alert.alert('Clear Cache', 'This will remove all cached data. Continue?', [
+          Alert.alert('Clear Cache', 'This will remove cached data and clear any queued offline operations. Continue?', [
             { text: 'Cancel', style: 'cancel' },
-            { text: 'Clear', style: 'destructive', onPress: clearCache },
+            { text: 'Clear', style: 'destructive', onPress: async () => { await clearCache(); await clearOfflineQueue(); await refreshQueue(); } },
           ]);
         }} onPressIn={clearCachePress.onPressIn} onPressOut={clearCachePress.onPressOut}>
           <View style={styles.settingIcon}>

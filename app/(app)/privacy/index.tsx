@@ -2,14 +2,14 @@ import React from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } from 'react-native';
 import { useSettingsStore, selectPrivacySettings } from '@/store/settingsStore';
 import { useButtonPress } from '@/hooks/useAnimations';
-import { styles, palette } from '@/components/ui';
+import { styles as uiStyles, palette } from '@/components/ui';
 
 export default function PrivacyScreen() {
   const privacySettings = useSettingsStore(selectPrivacySettings);
   const { setAnalytics, setCrashReporting, setPersonalization, setDataSharing, requestDataDeletion, downloadData } = useSettingsStore();
 
-  const analyticsOptions = ['none', 'basic', 'full'] as const;
-  const analyticsLabels = { none: 'None', basic: 'Basic', full: 'Full' };
+  const analyticsOptions = ['none', 'anonymous', 'full'] as const;
+  const analyticsLabels = { none: 'None', anonymous: 'Anonymous', full: 'Full' };
 
   const analyticsPress = useButtonPress();
   const crashPress = useButtonPress();
@@ -18,7 +18,7 @@ export default function PrivacyScreen() {
   const deletePress = useButtonPress();
   const downloadPress = useButtonPress();
 
-  const cycleOption = (current: string, options: readonly string[]) => {
+  const cycleOption = <T extends string>(current: T, options: readonly T[]): T => {
     const idx = options.indexOf(current);
     return options[(idx + 1) % options.length];
   };
@@ -46,7 +46,7 @@ export default function PrivacyScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={[styles.settingRow, crashPress.animatedStyle]} onPress={() => setCrashReporting(!privacySettings.crashReporting)} onPressIn={crashPress.onPressIn} onPressOut={crashPress.onPressOut}>
+        <TouchableOpacity style={[styles.settingRow, crashPress.animatedStyle]} onPress={() => setCrashReporting(!privacySettings.crashReporting)} onPressIn={crashPress.onPressIn} onPressOut={crashPress.onPressOut} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🐛</Text>
           </View>
@@ -58,8 +58,7 @@ export default function PrivacyScreen() {
           </View>
           <Switch
             value={privacySettings.crashReporting}
-            onValueChange={() => {}}
-            onPress={() => setCrashReporting(!privacySettings.crashReporting)}
+            onValueChange={(value) => setCrashReporting(value)}
             thumbColor={privacySettings.crashReporting ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -69,7 +68,7 @@ export default function PrivacyScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Personalization</Text>
 
-        <TouchableOpacity style={[styles.settingRow, personalPress.animatedStyle]} onPress={() => setPersonalization(!privacySettings.personalization)} onPressIn={personalPress.onPressIn} onPressOut={personalPress.onPressOut}>
+        <TouchableOpacity style={[styles.settingRow, personalPress.animatedStyle]} onPress={() => setPersonalization(!privacySettings.personalization)} onPressIn={personalPress.onPressIn} onPressOut={personalPress.onPressOut} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🎯</Text>
           </View>
@@ -81,14 +80,13 @@ export default function PrivacyScreen() {
           </View>
           <Switch
             value={privacySettings.personalization}
-            onValueChange={() => {}}
-            onPress={() => setPersonalization(!privacySettings.personalization)}
+            onValueChange={(value) => setPersonalization(value)}
             thumbColor={privacySettings.personalization ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
         </TouchableOpacity>
 
-        <TouchableOpacity style={[styles.settingRow, sharePress.animatedStyle]} onPress={() => setDataSharing(!privacySettings.dataSharing)} onPressIn={sharePress.onPressIn} onPressOut={sharePress.onPressOut}>
+        <TouchableOpacity style={[styles.settingRow, sharePress.animatedStyle]} onPress={() => setDataSharing(!privacySettings.dataSharing)} onPressIn={sharePress.onPressIn} onPressOut={sharePress.onPressOut} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🤝</Text>
           </View>
@@ -100,8 +98,7 @@ export default function PrivacyScreen() {
           </View>
           <Switch
             value={privacySettings.dataSharing}
-            onValueChange={() => {}}
-            onPress={() => setDataSharing(!privacySettings.dataSharing)}
+            onValueChange={(value) => setDataSharing(value)}
             thumbColor={privacySettings.dataSharing ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />

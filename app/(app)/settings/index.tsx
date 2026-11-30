@@ -1,8 +1,8 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useRef } from 'react-native';
+import React, { useRef } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { useSettingsStore, selectAccountSettings, selectNotificationsSettings, selectAppearanceSettings, selectDataSettings, selectPrivacySettings, selectAdvancedSettings } from '@/store/settingsStore';
 import { useButtonPress } from '@/hooks/useAnimations';
-import { styles, palette } from '@/components/ui';
+import { styles as uiStyles, palette } from '@/components/ui';
 import { Link } from 'expo-router';
 
 const settingsSections = [

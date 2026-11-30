@@ -6,6 +6,16 @@
 
 const API_BASE_URL = (process.env.EXPO_PUBLIC_BACKEND_API_URL ?? "").replace(/\/$/, "");
 
+let activeCompanyId: string | null = null;
+
+export function setApiCompanyId(companyId: string | null) {
+  activeCompanyId = companyId;
+}
+
+export function getApiCompanyId(): string | null {
+  return activeCompanyId;
+}
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -25,7 +35,73 @@ export interface User {
 }
 
 export type EquipmentType = "DRY_VAN" | "REEFER" | "FLATBED";
-export type LoadStatus = "POSTED" | "ASSIGNED" | "IN_TRANSIT" | "DELIVERED" | "CANCELLED";
+export type LoadStatus =
+  | "POSTED"
+  | "TENDERED"
+  | "ASSIGNED"
+  | "DISPATCHED"
+  | "PICKED_UP"
+  | "IN_TRANSIT"
+  | "DELIVERED"
+  | "POD_RECEIVED"
+  | "INVOICED"
+  | "PAID"
+  | "RECONCILED"
+  | "CANCELLED"
+  | "EXCEPTION";
+
+export interface CarrierContact {
+  _id: string;
+  name: string;
+  title?: string;
+  phone?: string;
+  email?: string;
+  mobile?: string;
+  isPrimary?: boolean;
+  department?: string;
+}
+
+export interface CarrierEquipment {
+  _id: string;
+  type: string;
+  unitNumber: string;
+  vin?: string;
+  licensePlate?: string;
+  state?: string;
+  year?: number;
+  make?: string;
+  model?: string;
+  status: string;
+  purchaseDate?: string;
+  insuranceExpiration?: string;
+  inspectionDue?: string;
+}
+
+export interface CarrierDriver {
+  _id: string;
+  name: string;
+  cdlNumber: string;
+  cdlClass?: string;
+  phone?: string;
+  email?: string;
+  hireDate?: string;
+  status: string;
+  medicalExpiration?: string;
+  cdlExpiration?: string;
+  isOwnerOperator?: boolean;
+}
+
+export interface CarrierDocument {
+  _id: string;
+  name: string;
+  type: string;
+  uri: string;
+  status: string;
+  uploadedAt: string;
+  verifiedAt?: string;
+  verifiedBy?: string;
+  expirationDate?: string;
+}
 
 export interface Carrier {
   _id: string;
@@ -36,6 +112,35 @@ export interface Carrier {
   overallStatus: "PASS" | "FAIL" | "NEEDS_REVIEW" | "UNKNOWN";
   authorityStatus?: string;
   safetyRating?: string;
+  contact?: {
+    phone?: string;
+    email?: string;
+    address?: {
+      street?: string;
+      city?: string;
+      state?: string;
+      zip?: string;
+    };
+  };
+  contacts?: CarrierContact[];
+  equipment?: CarrierEquipment[];
+  drivers?: CarrierDriver[];
+  documents?: CarrierDocument[];
+  authorityGrantDate?: string;
+  fmcsaMetrics?: {
+    unsafeDrivingPercentile?: number;
+    hosCompliancePercentile?: number;
+    vehicleMaintPercentile?: number;
+    crashTotal?: number;
+    lastFmcsaCheck?: string;
+  };
+  insurancePolicies?: any[];
+  fraudSignals?: {
+    domainMatchVerified?: boolean;
+    virtualOfficeDetected?: boolean;
+  };
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type CustomerType = "shipper" | "broker" | "carrier" | "other";
@@ -157,11 +262,13 @@ export type StopStatus = "pending" | "arrived" | "departed" | "completed" | "ski
 
 export interface Stop {
   _id: string;
+  id?: string;
   load: string;
   sequence: number;
   type: StopType;
   name?: string | null;
   address?: any;
+  location?: any;
   status: StopStatus;
   appointmentStart?: string | null;
   appointmentEnd?: string | null;
@@ -176,32 +283,44 @@ export type EventType = "milestone" | "exception" | "note" | "status_change" | "
 
 export interface LoadEvent {
   _id: string;
+  id?: string;
   load: string;
   type: EventType;
   status?: string | null;
   summary?: string | null;
   details?: any;
-  occurredAt?: string;
+  occurredAt?: string | null;
   actor?: string | null;
   actorRole?: string | null;
   createdAt?: string;
 }
 
-export type TenderStatus = "tendered" | "accepted" | "rejected" | "cancelled" | "expired";
+export type TenderStatus = "tendered" | "accepted" | "rejected" | "cancelled" | "expired" | "pending" | "viewed" | "countered" | "withdrawn";
 
 export interface Tender {
   _id: string;
+  id?: string;
   load: string;
+  loadNumber?: string;
   carrier: string;
   carrierName?: string | null;
   status: TenderStatus;
   rateOffered?: number | null;
+  offeredRate?: number | null;
+  offeredRatePerMile?: number | null;
+  counterRate?: number | null;
+  counterRatePerMile?: number | null;
   currency?: string | null;
   notes?: string | null;
+  counterReason?: string | null;
+  acceptanceNotes?: string | null;
+  rejectionReason?: string | null;
   respondedAt?: string | null;
   expiresAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
+  sentAt?: string;
+  viewedAt?: string;
 }
 
 export interface Financials {
@@ -266,10 +385,12 @@ export interface Load {
 type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   token?: string | null;
+  companyId?: string | null;
+  idempotencyKey?: string;
   body?: unknown;
 };
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   if (!API_BASE_URL) {
     throw new ApiError(
       "Backend URL is missing. Set EXPO_PUBLIC_BACKEND_API_URL in the Expo build environment.",
@@ -281,6 +402,9 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
+  const companyHeader = options.companyId ?? activeCompanyId;
+  if (companyHeader) headers["X-Company-Id"] = companyHeader;
+  if (options.idempotencyKey) headers["X-Idempotency-Key"] = options.idempotencyKey;
 
   let response: Response;
   try {
@@ -312,17 +436,77 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
 export const authApi = {
   login: (email: string, password: string) =>
-    request<{ success: boolean; token: string; user: User }>("/api/auth/login", {
+    request<{ success: boolean; token?: string; accessToken?: string; refreshToken?: string; requiresMfa?: boolean; mfaToken?: string; sessionId?: string; user: User }>("/api/auth/login", {
       method: "POST",
       body: { email, password },
     }),
+  verifyMfa: (mfaToken: string, code: string) =>
+    request<{ success: boolean; token?: string; accessToken?: string; refreshToken?: string; user: User }>("/api/auth/mfa/verify", {
+      method: "POST",
+      body: { mfaToken, code },
+    }),
+  refresh: (refreshToken: string) =>
+    request<{ success: boolean; token?: string; accessToken?: string; refreshToken?: string }>("/api/auth/refresh", {
+      method: "POST",
+      body: { refreshToken },
+    }),
+  logout: (token: string) =>
+    request<{ success: boolean }>("/api/auth/logout", { method: "POST", token }),
   register: (name: string, email: string, password: string) =>
-    request<{ success: boolean; token: string; user: User }>("/api/auth/register", {
+    request<{ success: boolean; token?: string; accessToken?: string; refreshToken?: string; user: User }>("/api/auth/register", {
       method: "POST",
       body: { name, email, password },
     }),
   me: (token: string) =>
     request<{ success: boolean; user: User }>("/api/auth/me", { token }),
+  sessions: (token: string) =>
+    request<{ success: boolean; sessions: any[] }>("/api/auth/sessions", { token }),
+  revokeSession: (sessionId: string, token: string) =>
+    request<{ success: boolean }>(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE", token }),
+  exportData: (token: string) =>
+    request<Record<string, unknown>>("/api/auth/account/export", { token }),
+};
+
+export const companiesApi = {
+  list: (token: string) =>
+    request<{ success: boolean; companies: { id: string; _id?: string; name: string; type: string; role: string }[] }>("/api/companies", { token }),
+};
+
+export const workflowApi = {
+  updateStatus: (loadId: string, body: { status: LoadStatus; notes?: string; documentUri?: string; conditionAtDelivery?: string }, token: string, idempotencyKey?: string) =>
+    request<{ success: boolean; load: Load }>(`/api/workflow/loads/${encodeURIComponent(loadId)}/status`, {
+      method: "PATCH",
+      body,
+      token,
+      idempotencyKey,
+    }),
+  recordPod: (loadId: string, body: { signedBy: string; documentUri?: string; conditionAtDelivery?: string; notes?: string }, token: string, idempotencyKey?: string) =>
+    request<{ success: boolean; load: Load; invoice?: any; payable?: any }>(`/api/workflow/loads/${encodeURIComponent(loadId)}/pod`, {
+      method: "POST",
+      body,
+      token,
+      idempotencyKey,
+    }),
+  timeline: (loadId: string, token: string) =>
+    request<{ success: boolean; timeline: any[] }>(`/api/workflow/loads/${encodeURIComponent(loadId)}/timeline`, { token }),
+};
+
+export const notificationsApi = {
+  list: (token: string, query?: { unreadOnly?: boolean; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (query?.unreadOnly) params.set("unreadOnly", "true");
+    if (query?.limit) params.set("limit", String(query.limit));
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return request<{ success: boolean; notifications: any[] }>(`/api/notifications${qs}`, { token });
+  },
+  markRead: (id: string, token: string) =>
+    request<{ success: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, { method: "PATCH", token }),
+  markAllRead: (token: string) =>
+    request<{ success: boolean }>("/api/notifications/read-all", { method: "POST", token }),
+  getPreferences: (token: string) =>
+    request<{ success: boolean; preferences: any }>("/api/notifications/preferences", { token }),
+  updatePreferences: (body: any, token: string) =>
+    request<{ success: boolean; preferences: any }>("/api/notifications/preferences", { method: "PATCH", body, token }),
 };
 
 export const loadsApi = {
@@ -342,9 +526,15 @@ export const loadsApi = {
 };
 
 export const carriersApi = {
-  list: (query?: string) => {
+  list: (query?: string, token?: string | null) => {
     const params = query ? `?query=${encodeURIComponent(query)}` : "";
-    return request<{ success: boolean; carriers: Carrier[] }>(`/api/carriers${params}`);
+    return request<{ success: boolean; carriers: Carrier[] }>(`/api/carriers${params}`, { token });
+  },
+  get: (id: string, token?: string | null) => {
+    return request<{ success: boolean; carrier: Carrier }>(`/api/carriers/${encodeURIComponent(id)}`, { token });
+  },
+  vet: (id: string, token?: string | null) => {
+    return request<{ success: boolean; evaluation: any }>(`/api/carriers/${encodeURIComponent(id)}/vet`, { token });
   },
 };
 

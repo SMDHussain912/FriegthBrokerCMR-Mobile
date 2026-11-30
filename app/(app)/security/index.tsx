@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } from 'react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { useSettingsStore, selectAccountSettings } from '@/store/settingsStore';
+import { SecureStorage } from '@/components/SecureStorage';
 import { useButtonPress } from '@/hooks/useAnimations';
-import { styles, palette } from '@/components/ui';
+import { palette } from '@/components/ui';
 
 export default function SecurityScreen() {
   const accountSettings = useSettingsStore(selectAccountSettings);
-  const { setBiometricAuth, setTwoFactorAuth, enablePasscode, setPasscode } = useSettingsStore();
+  const { setBiometricAuth, setTwoFactorAuth, enablePasscode, setLoginAlerts, setPasskeyEnabled } = useSettingsStore();
 
   const [showPasscodeModal, setShowPasscodeModal] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState('');
@@ -17,17 +19,26 @@ export default function SecurityScreen() {
   const twoFAPress = useButtonPress();
   const passcodePress = useButtonPress();
 
-  const handleBiometricToggle = () => {
+  const handleBiometricToggle = async () => {
     if (!accountSettings.biometricAuth) {
-      Alert.alert(
-        'Enable Biometric Authentication',
-        'Use Face ID / Touch ID / Fingerprint to unlock the app.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Enable', onPress: () => setBiometricAuth(true) },
-        ]
-      );
+      const hasHardware = await LocalAuthentication.hasHardwareAsync();
+      const isEnrolled = hasHardware ? await LocalAuthentication.isEnrolledAsync() : false;
+      if (!hasHardware || !isEnrolled) {
+        Alert.alert(
+          'Biometrics Unavailable',
+          'This device does not have enrolled biometric hardware (Face ID / Touch ID / Fingerprint).'
+        );
+        return;
+      }
+      const authResult = await LocalAuthentication.authenticateAsync({
+        promptMessage: 'Verify your identity to enable biometric unlock',
+      });
+      if (authResult.success) {
+        await SecureStorage.setBiometricEnabled(true);
+        setBiometricAuth(true);
+      }
     } else {
+      await SecureStorage.setBiometricEnabled(false);
       setBiometricAuth(false);
     }
   };
@@ -51,9 +62,56 @@ export default function SecurityScreen() {
         'Are you sure you want to disable the app passcode?',
         [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Disable', style: 'destructive', onPress: () => enablePasscode(false) },
+          {
+            text: 'Disable',
+            style: 'destructive',
+            onPress: async () => {
+              await SecureStorage.clearAppPasscode();
+              enablePasscode(false);
+            },
+          },
         ]
       );
+    }
+  };
+
+  const handleKeyPress = async (key: string) => {
+    if (!key) return;
+    if (passcodeStep === 'create') {
+      if (key === '⌫') {
+        setPasscodeInput((prev) => prev.slice(0, -1));
+        return;
+      }
+      const next = passcodeInput + key;
+      if (next.length >= 6) {
+        setPasscodeConfirm(next);
+        setPasscodeInput('');
+        setPasscodeStep('confirm');
+      } else {
+        setPasscodeInput(next);
+      }
+    } else {
+      if (key === '⌫') {
+        setPasscodeInput((prev) => prev.slice(0, -1));
+        return;
+      }
+      const next = passcodeInput + key;
+      if (next.length >= 6) {
+        if (next === passcodeConfirm) {
+          await SecureStorage.setAppPasscode(next);
+          enablePasscode(true);
+          setShowPasscodeModal(false);
+          setPasscodeInput('');
+          setPasscodeConfirm('');
+        } else {
+          Alert.alert('Passcode Mismatch', 'Passcodes did not match. Please try again.');
+          setPasscodeStep('create');
+          setPasscodeInput('');
+          setPasscodeConfirm('');
+        }
+      } else {
+        setPasscodeInput(next);
+      }
     }
   };
 
@@ -67,7 +125,7 @@ export default function SecurityScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Authentication</Text>
 
-        <TouchableOpacity style={[styles.settingRow, biometricPress.animatedStyle]} onPress={handleBiometricToggle} onPressIn={biometricPress.onPressIn} onPressOut={biometricPress.onPressOut}>
+        <TouchableOpacity style={[styles.settingRow, biometricPress.animatedStyle]} onPress={handleBiometricToggle} onPressIn={biometricPress.onPressIn} onPressOut={biometricPress.onPressOut} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🔐</Text>
           </View>
@@ -79,9 +137,7 @@ export default function SecurityScreen() {
           </View>
           <Switch
             value={accountSettings.biometricAuth}
-            onValueChange={() => {}}
-            disabled={!accountSettings.biometricAuth}
-            onPress={handleBiometricToggle}
+            onValueChange={() => { void handleBiometricToggle(); }}
             thumbColor={accountSettings.biometricAuth ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -102,20 +158,19 @@ export default function SecurityScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={[styles.settingRow, passcodePress.animatedStyle]} onPress={handlePasscodeToggle} onPressIn={passcodePress.onPressIn} onPressOut={passcodePress.onPressOut}>
+        <TouchableOpacity style={[styles.settingRow, passcodePress.animatedStyle]} onPress={handlePasscodeToggle} onPressIn={passcodePress.onPressIn} onPressOut={passcodePress.onPressOut} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🔢</Text>
           </View>
           <View style={styles.settingText}>
             <Text style={styles.settingTitle}>App Passcode</Text>
             <Text style={styles.settingDescription}>
-              {accountSettings.passcodeEnabled ? 'Enabled' : 'Disabled'}
+              {accountSettings.passcodeEnabled ? 'Enabled (SecureStore)' : 'Disabled'}
             </Text>
           </View>
           <Switch
             value={accountSettings.passcodeEnabled}
-            onValueChange={() => {}}
-            onPress={handlePasscodeToggle}
+            onValueChange={() => handlePasscodeToggle()}
             thumbColor={accountSettings.passcodeEnabled ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -138,7 +193,7 @@ export default function SecurityScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🔔</Text>
           </View>
@@ -150,7 +205,7 @@ export default function SecurityScreen() {
           </View>
           <Switch
             value={accountSettings.loginAlerts}
-            onValueChange={() => {}}
+            onValueChange={(value) => setLoginAlerts(value)}
             thumbColor={accountSettings.loginAlerts ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -163,7 +218,7 @@ export default function SecurityScreen() {
           <View style={styles.settingText}>
             <Text style={styles.settingTitle}>Trusted Devices</Text>
             <Text style={styles.settingDescription}>
-              {accountSettings.trustedDevices.length} trusted device(s)
+              {accountSettings.trustedDeviceCount} trusted device(s)
             </Text>
           </View>
           <Text style={styles.chevron}>›</Text>
@@ -173,7 +228,7 @@ export default function SecurityScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Advanced Security</Text>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🔐</Text>
           </View>
@@ -185,7 +240,7 @@ export default function SecurityScreen() {
           </View>
           <Switch
             value={accountSettings.passkeyEnabled}
-            onValueChange={() => {}}
+            onValueChange={(value) => setPasskeyEnabled(value)}
             thumbColor={accountSettings.passkeyEnabled ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -198,7 +253,7 @@ export default function SecurityScreen() {
           <View style={styles.settingText}>
             <Text style={styles.settingTitle}>Recovery Codes</Text>
             <Text style={styles.settingDescription}>
-              {accountSettings.recoveryCodes.length} backup codes available
+              {accountSettings.backupCodeCount} backup codes available
             </Text>
           </View>
           <Text style={styles.chevron}>›</Text>
@@ -225,19 +280,19 @@ export default function SecurityScreen() {
               {passcodeStep === 'create' ? 'Create Passcode' : 'Confirm Passcode'}
             </Text>
             <Text style={styles.modalSubtitle}>
-              {passcodeStep === 'create' ? 'Enter a 4-8 digit passcode' : 'Re-enter your passcode to confirm'}
+              {passcodeStep === 'create' ? 'Enter a 6 digit passcode' : 'Re-enter your passcode to confirm'}
             </Text>
             <View style={styles.passcodeInput}>
-              {[...passcodeInput].map((digit, i) => (
+              {[...passcodeInput].map((_, i) => (
                 <Text key={i} style={styles.passcodeDot}>&bull;</Text>
               ))}
-              {[...Array(8 - passcodeInput.length)].map((_, i) => (
+              {[...Array(Math.max(0, 6 - passcodeInput.length))].map((_, i) => (
                 <Text key={i} style={[styles.passcodeDot, styles.passcodeDotEmpty]}>&bull;</Text>
               ))}
             </View>
             <View style={styles.keypad}>
-              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map((key) => (
-                <TouchableOpacity key={key} style={styles.key} onPress={() => handleKeyPress(key)}>
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map((key, idx) => (
+                <TouchableOpacity key={`${key}-${idx}`} style={styles.key} onPress={() => { void handleKeyPress(key); }}>
                   <Text style={styles.keyText}>{key}</Text>
                 </TouchableOpacity>
               ))}
@@ -248,10 +303,6 @@ export default function SecurityScreen() {
     </ScrollView>
   );
 }
-
-const handleKeyPress = (key: string) => {
-  console.log('Key pressed:', key);
-};
 
 const styles = StyleSheet.create({
   scrollView: {

@@ -1,12 +1,55 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert } from 'react-native';
 import { useSettingsStore, selectNotificationsSettings } from '@/store/settingsStore';
+import { useAuth } from '@/components/AuthContext';
+import { notificationsApi } from '@/components/api';
+import { registerForPushNotificationsAsync } from '@/services/pushNotifications';
 import { useButtonPress } from '@/hooks/useAnimations';
-import { styles, palette } from '@/components/ui';
+import { styles as uiStyles, palette } from '@/components/ui';
 
 export default function NotificationsScreen() {
+  const { token } = useAuth();
   const notificationSettings = useSettingsStore(selectNotificationsSettings);
   const { setPushEnabled, setChannelEnabled, setQuietHoursEnabled, setQuietHoursStart, setQuietHoursEnd, setVibration, setSound, setBadgeCount, setGrouping, setPreview, setCriticalAlerts, setEmailEnabled } = useSettingsStore();
+  const [inbox, setInbox] = useState<any[]>([]);
+  const [pushStatus, setPushStatus] = useState<string>('');
+
+  const loadBackendNotifications = useCallback(async () => {
+    if (!token) return;
+    try {
+      const [inboxRes, prefRes] = await Promise.all([
+        notificationsApi.list(token, { limit: 20 }).catch(() => ({ notifications: [] })),
+        notificationsApi.getPreferences(token).catch(() => null),
+      ]);
+      setInbox(inboxRes.notifications || []);
+      if (prefRes?.preferences?.channels) {
+        if (typeof prefRes.preferences.channels.push === 'boolean') setPushEnabled(prefRes.preferences.channels.push);
+        if (typeof prefRes.preferences.channels.email === 'boolean') setEmailEnabled(prefRes.preferences.channels.email);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, [token, setPushEnabled, setEmailEnabled]);
+
+  useEffect(() => {
+    loadBackendNotifications();
+  }, [loadBackendNotifications]);
+
+  async function togglePush(nextValue: boolean) {
+    if (nextValue) {
+      const reg = await registerForPushNotificationsAsync();
+      setPushStatus(reg.token ? 'Device push token registered' : (reg.reason || 'Push registered'));
+      if (!reg.granted && reg.reason) {
+        Alert.alert('Push Notifications', reg.reason);
+      }
+    }
+    setPushEnabled(nextValue);
+    if (token) {
+      await notificationsApi.updatePreferences({
+        channels: { push: nextValue, email: notificationSettings.emailEnabled, inApp: true },
+      }, token).catch(() => {});
+    }
+  }
 
   const channelMap = [
     { id: 'loadAssigned', title: 'Load Assigned', description: 'New loads assigned to you', icon: '📦' },
@@ -19,7 +62,7 @@ export default function NotificationsScreen() {
     { id: 'systemAlerts', title: 'System Alerts', description: 'Critical system notifications', icon: '🚨' },
     { id: 'teamMentions', title: 'Team Mentions', description: 'When teammates mention you', icon: '💬' },
     { id: 'marketing', title: 'Marketing', description: 'Product updates and tips', icon: '📢' },
-  ];
+  ] as const;
 
   const pushPress = useButtonPress();
 
@@ -33,34 +76,55 @@ export default function NotificationsScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Push Notifications</Text>
 
-        <TouchableOpacity style={[styles.settingRow, pushPress.animatedStyle]} onPress={() => setPushEnabled(!notificationSettings.pushEnabled)} onPressIn={pushPress.onPressIn} onPressOut={pushPress.onPressOut}>
+        <TouchableOpacity style={[styles.settingRow, pushPress.animatedStyle]} onPress={() => togglePush(!notificationSettings.pushEnabled)} onPressIn={pushPress.onPressIn} onPressOut={pushPress.onPressOut} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🔔</Text>
           </View>
           <View style={styles.settingText}>
             <Text style={styles.settingTitle}>Push Notifications</Text>
             <Text style={styles.settingDescription}>
-              {notificationSettings.pushEnabled ? 'Enabled' : 'Disabled'}
+              {pushStatus || (notificationSettings.pushEnabled ? 'Enabled' : 'Disabled')}
             </Text>
           </View>
           <Switch
             value={notificationSettings.pushEnabled}
-            onValueChange={() => {}}
-            onPress={() => setPushEnabled(!notificationSettings.pushEnabled)}
+            onValueChange={(value) => togglePush(value)}
             thumbColor={notificationSettings.pushEnabled ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
         </TouchableOpacity>
       </View>
 
+      {inbox.length > 0 ? (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Recent Alerts ({inbox.length})</Text>
+          {inbox.slice(0, 5).map((item) => (
+            <TouchableOpacity
+              key={item._id}
+              style={styles.settingRow}
+              onPress={async () => {
+                if (token && !item.isRead) {
+                  await notificationsApi.markRead(item._id, token).catch(() => {});
+                  loadBackendNotifications();
+                }
+              }}
+            >
+              <View style={styles.settingText}>
+                <Text style={styles.settingTitle}>{item.title || item.type}</Text>
+                <Text style={styles.settingDescription}>{item.message}</Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
+
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Notification Channels</Text>
 
         {channelMap.map((channel) => {
-          const channelConfig = notificationSettings.channels[channel.id as keyof typeof notificationSettings.channels];
-          const channelPress = useButtonPress();
+          const channelConfig = notificationSettings.channels[channel.id];
           return (
-            <TouchableOpacity key={channel.id} style={[styles.settingRow, channelPress.animatedStyle]} onPress={() => setChannelEnabled(channel.id, !channelConfig.enabled)} onPressIn={channelPress.onPressIn} onPressOut={channelPress.onPressOut}>
+            <TouchableOpacity key={channel.id} style={styles.settingRow} onPress={() => setChannelEnabled(channel.id, !channelConfig.enabled)}>
               <View style={styles.settingIcon}>
                 <Text style={{ fontSize: 20 }}>{channel.icon}</Text>
               </View>
@@ -70,8 +134,7 @@ export default function NotificationsScreen() {
               </View>
               <Switch
                 value={channelConfig.enabled}
-                onValueChange={() => {}}
-                onPress={() => setChannelEnabled(channel.id, !channelConfig.enabled)}
+                onValueChange={(value) => setChannelEnabled(channel.id, value)}
                 thumbColor={channelConfig.enabled ? palette.brand500 : palette.ink700}
                 trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
               />
@@ -95,8 +158,7 @@ export default function NotificationsScreen() {
           </View>
           <Switch
             value={notificationSettings.quietHours.enabled}
-            onValueChange={() => {}}
-            onPress={() => setQuietHoursEnabled(!notificationSettings.quietHours.enabled)}
+            onValueChange={(value) => setQuietHoursEnabled(value)}
             thumbColor={notificationSettings.quietHours.enabled ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -161,7 +223,7 @@ export default function NotificationsScreen() {
           </View>
           <Switch
             value={notificationSettings.emailEnabled}
-            onValueChange={() => {}}
+            onValueChange={(value) => setEmailEnabled(value)}
             thumbColor={notificationSettings.emailEnabled ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -192,7 +254,7 @@ export default function NotificationsScreen() {
           </View>
           <Switch
             value={notificationSettings.vibration}
-            onValueChange={() => {}}
+            onValueChange={(value) => setVibration(value)}
             thumbColor={notificationSettings.vibration ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -210,7 +272,7 @@ export default function NotificationsScreen() {
           </View>
           <Switch
             value={notificationSettings.badgeCount}
-            onValueChange={() => {}}
+            onValueChange={(value) => setBadgeCount(value)}
             thumbColor={notificationSettings.badgeCount ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -228,7 +290,7 @@ export default function NotificationsScreen() {
           </View>
           <Switch
             value={notificationSettings.grouping}
-            onValueChange={() => {}}
+            onValueChange={(value) => setGrouping(value)}
             thumbColor={notificationSettings.grouping ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -259,7 +321,7 @@ export default function NotificationsScreen() {
           </View>
           <Switch
             value={notificationSettings.criticalAlerts}
-            onValueChange={() => {}}
+            onValueChange={(value) => setCriticalAlerts(value)}
             thumbColor={notificationSettings.criticalAlerts ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />

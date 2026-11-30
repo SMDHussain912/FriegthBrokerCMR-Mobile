@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch } from 'react-native';
 import { useSettingsStore, selectAppearanceSettings } from '@/store/settingsStore';
 import { useButtonPress } from '@/hooks/useAnimations';
-import { styles, palette } from '@/components/ui';
+import { styles as uiStyles, palette } from '@/components/ui';
 
 export default function AppearanceScreen() {
   const appearanceSettings = useSettingsStore(selectAppearanceSettings);
@@ -16,7 +16,7 @@ export default function AppearanceScreen() {
   const densityPress = useButtonPress();
   const fontSizePress = useButtonPress();
 
-  const cycleOption = (current: string, options: readonly string[]) => {
+  const cycleOption = <T extends string>(current: T, options: readonly T[]): T => {
     const idx = options.indexOf(current);
     return options[(idx + 1) % options.length];
   };
@@ -31,7 +31,12 @@ export default function AppearanceScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Theme</Text>
 
-        <TouchableOpacity style={[styles.settingRow, themePress.animatedStyle]} onPress={() => setTheme(cycleOption(appearanceSettings.theme, themeOptions))} onPressIn={themePress.onPressIn} onPressOut={themePress.onPressOut}>
+        <TouchableOpacity
+          style={[styles.settingRow, themePress.animatedStyle]}
+          onPress={() => setTheme(cycleOption(appearanceSettings.theme, themeOptions))}
+          onPressIn={themePress.onPressIn}
+          onPressOut={themePress.onPressOut}
+          activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🎨</Text>
           </View>
@@ -45,7 +50,7 @@ export default function AppearanceScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🌙</Text>
           </View>
@@ -67,7 +72,12 @@ export default function AppearanceScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Layout & Density</Text>
 
-        <TouchableOpacity style={[styles.settingRow, densityPress.animatedStyle]} onPress={() => setDensity(cycleOption(appearanceSettings.density, densityOptions))} onPressIn={densityPress.onPressIn} onPressOut={densityPress.onPressOut}>
+        <TouchableOpacity
+          style={[styles.settingRow, densityPress.animatedStyle]}
+          onPress={() => setDensity(cycleOption(appearanceSettings.density, densityOptions))}
+          onPressIn={densityPress.onPressIn}
+          onPressOut={densityPress.onPressOut}
+          activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📐</Text>
           </View>
@@ -80,7 +90,12 @@ export default function AppearanceScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={[styles.settingRow, fontSizePress.animatedStyle]} onPress={() => setFontSize(cycleOption(appearanceSettings.fontSize, fontSizeOptions))} onPressIn={fontSizePress.onPressIn} onPressOut={fontSizePress.onPressOut}>
+        <TouchableOpacity
+          style={[styles.settingRow, fontSizePress.animatedStyle]}
+          onPress={() => setFontSize(cycleOption(appearanceSettings.fontSize, fontSizeOptions))}
+          onPressIn={fontSizePress.onPressIn}
+          onPressOut={fontSizePress.onPressOut}
+          activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🔤</Text>
           </View>
@@ -97,7 +112,7 @@ export default function AppearanceScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Accessibility</Text>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} onPress={() => setReducedMotion(!appearanceSettings.reducedMotion)} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>♿</Text>
           </View>
@@ -109,14 +124,13 @@ export default function AppearanceScreen() {
           </View>
           <Switch
             value={appearanceSettings.reducedMotion}
-            onValueChange={() => {}}
-            onPress={() => setReducedMotion(!appearanceSettings.reducedMotion)}
+            onValueChange={(value) => setReducedMotion(value)}
             thumbColor={appearanceSettings.reducedMotion ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} onPress={() => setHighContrast(!appearanceSettings.highContrast)} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🌈</Text>
           </View>
@@ -128,8 +142,7 @@ export default function AppearanceScreen() {
           </View>
           <Switch
             value={appearanceSettings.highContrast}
-            onValueChange={() => {}}
-            onPress={() => setHighContrast(!appearanceSettings.highContrast)}
+            onValueChange={(value) => setHighContrast(value)}
             thumbColor={appearanceSettings.highContrast ? palette.brand500 : palette.ink700}
             trackColor={{ false: palette.ink700, true: palette.brand500 + '40' }}
           />
@@ -139,7 +152,7 @@ export default function AppearanceScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Customization</Text>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🎯</Text>
           </View>
@@ -152,7 +165,7 @@ export default function AppearanceScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>🏠</Text>
           </View>
@@ -165,14 +178,14 @@ export default function AppearanceScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.settingRow}>
+        <TouchableOpacity style={styles.settingRow} activeOpacity={1}>
           <View style={styles.settingIcon}>
             <Text style={{ fontSize: 20 }}>📊</Text>
           </View>
           <View style={styles.settingText}>
             <Text style={styles.settingTitle}>Default List View</Text>
             <Text style={styles.settingDescription}>
-              {appearanceSettings.defaultListView === 'card' ? 'Cards' : 'Table'}
+              {appearanceSettings.defaultListView === 'cards' ? 'Cards' : 'Table'}
             </Text>
           </View>
           <Text style={styles.chevron}>›</Text>

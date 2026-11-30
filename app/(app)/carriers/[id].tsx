@@ -164,7 +164,8 @@ export default function CarrierDetailScreen({ route: { params } }: { route: { pa
           )}
           {carrier.contact?.phone && (
             <Pressable 
-              onPress={() => handleCall(carrier.contact!.phone!)}n              style={{ marginTop: 8, paddingVertical: 8 }}
+              onPress={() => handleCall(carrier.contact!.phone!)}
+              style={{ marginTop: 8, paddingVertical: 8 }}
               android_ripple={{ color: "#3b82f6" }}
             >
               <Text style={{ color: "#3b82f6", fontSize: 13, fontWeight: "600" }}>
@@ -174,7 +175,8 @@ export default function CarrierDetailScreen({ route: { params } }: { route: { pa
           )}
           {carrier.contact?.email && (
             <Pressable 
-              onPress={() => handleEmail(carrier.contact!.email!)}n              style={{ marginTop: 8, paddingVertical: 8 }}
+              onPress={() => handleEmail(carrier.contact!.email!)}
+              style={{ marginTop: 8, paddingVertical: 8 }}
               android_ripple={{ color: "#3b82f6" }}
             >
               <Text style={{ color: "#3b82f6", fontSize: 13, fontWeight: "600" }}>

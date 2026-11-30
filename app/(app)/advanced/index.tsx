@@ -16,7 +16,7 @@ export default function AdvancedScreen() {
   const endpointOptions = ['production', 'staging', 'development'] as const;
   const logOptions = ['error', 'warn', 'info', 'debug'] as const;
 
-  const cycleOption = (current: string, options: readonly string[]) => {
+  const cycleOption = <T extends string>(current: T, options: readonly T[]): T => {
     const idx = options.indexOf(current);
     return options[(idx + 1) % options.length];
   };
@@ -209,7 +209,7 @@ export default function AdvancedScreen() {
           <View style={localStyles.settingText}>
             <Text style={localStyles.settingTitle}>Device ID</Text>
             <Text style={localStyles.settingDescription}>
-              {advancedSettings.deviceId.slice(0, 8)}...
+              {advancedSettings.logLevel.toUpperCase()} diagnostics
             </Text>
           </View>
         </TouchableOpacity>

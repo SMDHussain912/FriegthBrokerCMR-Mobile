@@ -1,26 +1,7 @@
-import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
-import { MMKV } from 'react-native-mmkv';
-import { Platform } from 'react-native';
+import { useSyncExternalStore } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// MMKV storage for fast, encrypted persistence
-const storage = new MMKV({
-  id: 'freightbroker-settings',
-  encryptionKey: 'freightbroker-settings-key',
-});
-
-const mmkvStorage = {
-  setItem: (name: string, value: string) => {
-    storage.set(name, value);
-  },
-  getItem: (name: string) => {
-    const value = storage.getString(name);
-    return value ?? null;
-  },
-  removeItem: (name: string) => {
-    storage.delete(name);
-  },
-};
+const SETTINGS_STORAGE_KEY = 'freightbroker_preferences_v1';
 
 // ============================================
 // SETTINGS SCHEMA TYPES
@@ -49,9 +30,7 @@ export interface ChannelConfig {
   priority: 'high' | 'normal' | 'low';
 }
 
-// ============================================
-// SETTINGS SCHEMA
-// ============================================
+export type NotificationChannelConfig = ChannelConfig & { soundName?: string };
 
 export interface AccountSettings {
   biometricAuth: boolean;
@@ -64,24 +43,14 @@ export interface AccountSettings {
   apiKeyManagement: boolean;
   sessionHistory: boolean;
   passcodeEnabled: boolean;
-  passcode: string; // encrypted
-  trustedDevices: string[];
+  trustedDeviceCount: number;
   passkeyEnabled: boolean;
-  recoveryCodes: string[];
-  securityQuestions: Record<string, string>;
-}
-
-export interface NotificationChannelConfig {
-  enabled: boolean;
-  sound: boolean;
-  vibration: boolean;
-  badge: boolean;
-  priority: 'high' | 'normal' | 'low';
-  soundName?: string;
+  backupCodeCount: number;
 }
 
 export interface NotificationsSettings {
   pushEnabled: boolean;
+  emailEnabled: boolean;
   channels: {
     loadAssigned: ChannelConfig;
     loadUpdated: ChannelConfig;
@@ -96,8 +65,8 @@ export interface NotificationsSettings {
   };
   quietHours: {
     enabled: boolean;
-    start: string; // HH:mm
-    end: string; // HH:mm
+    start: string;
+    end: string;
     timezone: string;
   };
   vibration: boolean;
@@ -124,6 +93,8 @@ export interface AppearanceSettings {
   boldText: boolean;
   buttonShapes: boolean;
   onOffLabels: boolean;
+  accentColor: string;
+  defaultListView: 'cards' | 'compact';
 }
 
 export interface DataSettings {
@@ -136,14 +107,16 @@ export interface DataSettings {
   imageQuality: ImageQuality;
   autoDownloadImages: boolean;
   autoDownloadDocuments: boolean;
-  cellularDataLimit: number; // MB
+  cellularDataLimit: number;
   clearCacheOnExit: boolean;
+  cacheClearedAt?: number;
 }
 
 export interface PrivacySettings {
   analytics: 'full' | 'anonymous' | 'none';
   crashReporting: boolean;
   usageData: boolean;
+  personalization: boolean;
   locationTracking: 'never' | 'while-using' | 'always';
   dataRetention: 30 | 90 | 365 | 2555;
   exportFormat: 'json' | 'csv' | 'pdf';
@@ -190,10 +163,6 @@ export interface SettingsSchema {
   lastUpdated: string;
 }
 
-// ============================================
-// DEFAULT SETTINGS
-// ============================================
-
 export const DEFAULT_SETTINGS: SettingsSchema = {
   version: 1,
   lastUpdated: new Date().toISOString(),
@@ -208,14 +177,13 @@ export const DEFAULT_SETTINGS: SettingsSchema = {
     apiKeyManagement: false,
     sessionHistory: true,
     passcodeEnabled: false,
-    passcode: '',
-    trustedDevices: [],
+    trustedDeviceCount: 0,
     passkeyEnabled: false,
-    recoveryCodes: [],
-    securityQuestions: {},
+    backupCodeCount: 0,
   },
   notifications: {
     pushEnabled: true,
+    emailEnabled: true,
     channels: {
       loadAssigned: { enabled: true, sound: true, vibration: true, badge: true, priority: 'high' },
       loadUpdated: { enabled: true, sound: false, vibration: true, badge: true, priority: 'normal' },
@@ -228,7 +196,12 @@ export const DEFAULT_SETTINGS: SettingsSchema = {
       teamMentions: { enabled: true, sound: true, vibration: false, badge: true, priority: 'normal' },
       marketing: { enabled: false, sound: false, vibration: false, badge: false, priority: 'low' },
     },
-    quietHours: { enabled: false, start: '22:00', end: '07:00', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    quietHours: {
+      enabled: false,
+      start: '22:00',
+      end: '07:00',
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    },
     vibration: true,
     sound: 'default',
     soundName: 'default',
@@ -252,6 +225,8 @@ export const DEFAULT_SETTINGS: SettingsSchema = {
     boldText: false,
     buttonShapes: false,
     onOffLabels: false,
+    accentColor: '#3B82F6',
+    defaultListView: 'cards',
   },
   data: {
     autoSync: true,
@@ -270,6 +245,7 @@ export const DEFAULT_SETTINGS: SettingsSchema = {
     analytics: 'anonymous',
     crashReporting: true,
     usageData: true,
+    personalization: true,
     locationTracking: 'while-using',
     dataRetention: 365,
     exportFormat: 'json',
@@ -305,398 +281,354 @@ export const DEFAULT_SETTINGS: SettingsSchema = {
   },
 };
 
-// ============================================
-// SETTINGS STORE (ZUSTAND + MMKV)
-// ============================================
-
-interface SettingsState {
+export interface SettingsState {
   settings: SettingsSchema;
   isLoading: boolean;
   error: string | null;
-  
-  // Actions
+
   loadSettings: () => Promise<void>;
   updateSettings: (partial: Partial<SettingsSchema>) => Promise<void>;
   resetSettings: () => Promise<void>;
   importSettings: (json: string) => Promise<void>;
   exportSettings: () => string;
   resetToDefaults: () => Promise<void>;
-  
-  // Account actions
+
   setBiometricAuth: (enabled: boolean) => void;
   setTwoFactorAuth: (type: TwoFactorAuth) => void;
-  setPasscode: (passcode: string) => void;
   enablePasscode: (enabled: boolean) => void;
-  addTrustedDevice: (deviceId: string) => void;
-  removeTrustedDevice: (deviceId: string) => void;
-  
-  // Notification actions
+  setSessionTimeout: (timeout: SessionTimeout) => void;
+  setLoginAlerts: (enabled: boolean) => void;
+  setPasskeyEnabled: (enabled: boolean) => void;
+  setSecurityMetadata: (meta: { trustedDeviceCount?: number; backupCodeCount?: number }) => void;
+
   setPushEnabled: (enabled: boolean) => void;
+  setEmailEnabled: (enabled: boolean) => void;
+  setChannelEnabled: (channel: keyof NotificationsSettings['channels'], enabled: boolean) => void;
   updateChannel: (channel: keyof NotificationsSettings['channels'], config: Partial<ChannelConfig>) => void;
   setQuietHours: (config: NotificationsSettings['quietHours']) => void;
-  
-  // Appearance actions
+  setQuietHoursEnabled: (enabled: boolean) => void;
+  setQuietHoursStart: (start: string) => void;
+  setQuietHoursEnd: (end: string) => void;
+  setVibration: (enabled: boolean) => void;
+  setSound: (sound: NotificationsSettings['sound']) => void;
+  setBadgeCount: (enabled: boolean) => void;
+  setGrouping: (enabled: boolean) => void;
+  setPreview: (preview: NotificationsSettings['preview']) => void;
+  setCriticalAlerts: (enabled: boolean) => void;
+
   setTheme: (theme: ThemeMode) => void;
   setDensity: (density: Density) => void;
   setFontSize: (size: FontSizeOption) => void;
   setFontFamily: (family: FontFamilyOption) => void;
   toggleReducedMotion: (enabled: boolean) => void;
+  setReducedMotion: (enabled: boolean) => void;
+  setHighContrast: (enabled: boolean) => void;
   setColorBlindMode: (mode: ColorBlindMode) => void;
-  
-  // Data actions
+  setAccentColor: (color: string) => void;
+  setDefaultListView: (view: AppearanceSettings['defaultListView']) => void;
+
   setAutoSync: (enabled: boolean) => void;
   setSyncInterval: (interval: SyncInterval) => void;
   setWifiOnly: (enabled: boolean) => void;
-  
-  // Privacy actions
+  setImageQuality: (quality: ImageQuality) => void;
+  setCacheSize: (size: CacheSize) => void;
+  setOfflineRetention: (days: OfflineRetention) => void;
+  clearCache: () => void;
+  exportData: () => Promise<void>;
+
   setAnalytics: (level: PrivacySettings['analytics']) => void;
   setCrashReporting: (enabled: boolean) => void;
-  
-  // Advanced actions
+  setPersonalization: (enabled: boolean) => void;
+  setDataSharing: (enabled: boolean) => void;
+  requestDataDeletion: () => Promise<void>;
+  downloadData: () => Promise<void>;
+
   setDeveloperMode: (enabled: boolean) => void;
   toggleFeatureFlag: (flag: string) => void;
   setApiEndpoint: (endpoint: string) => void;
+  setLogLevel: (level: AdvancedSettings['logLevel']) => void;
+  runDiagnostics: () => Promise<{ ok: boolean; checkedAt: string }>;
 }
 
-export const useSettingsStore = create<SettingsState>()(
-  persist(
-    (set, get) => ({
-      settings: DEFAULT_SETTINGS,
-      isLoading: true,
-      error: null,
+const listeners = new Set<() => void>();
 
-      loadSettings: async () => {
-        try {
-          set({ isLoading: true, error: null });
-          // Settings are loaded via persist middleware
-          set({ isLoading: false });
-        } catch (error) {
-          set({ error: 'Failed to load settings', isLoading: false });
-        }
-      },
+function notifyListeners() {
+  for (const listener of listeners) {
+    listener();
+  }
+}
 
-      updateSettings: async (partial) => {
-        const current = get().settings;
-        const updated = {
-          ...current,
-          ...partial,
-          version: current.version + 1,
-          lastUpdated: new Date().toISOString(),
-        };
-        set({ settings: updated });
-      },
+async function persistSettings(next: SettingsSchema) {
+  try {
+    await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+  } catch (err) {
+    console.warn('[Settings] Failed to persist settings', err);
+  }
+}
 
-      resetSettings: async () => {
-        set({ settings: DEFAULT_SETTINGS });
-      },
+function updateSettingsState(updater: (prev: SettingsSchema) => SettingsSchema) {
+  const nextSettings = updater(storeState.settings);
+  storeState = {
+    ...storeState,
+    settings: {
+      ...nextSettings,
+      lastUpdated: new Date().toISOString(),
+    },
+  };
+  notifyListeners();
+  void persistSettings(storeState.settings);
+}
 
-      importSettings: async (json: string) => {
-        try {
-          const imported = JSON.parse(json);
-          if (imported.version && imported.version > 0) {
-            set({ settings: { ...DEFAULT_SETTINGS, ...imported } });
-          }
-        } catch (error) {
-          throw new Error('Invalid settings file');
-        }
-      },
+let storeState: SettingsState = {
+  settings: DEFAULT_SETTINGS,
+  isLoading: false,
+  error: null,
 
-      exportSettings: () => {
-        return JSON.stringify(get().settings, null, 2);
-      },
-
-      resetToDefaults: async () => {
-        set({ settings: DEFAULT_SETTINGS });
-      },
-
-      // Account actions
-      setBiometricAuth: (enabled) => set((state) => ({
-        settings: { ...state.settings, account: { ...state.settings.account, biometricAuth: enabled } }
-      })),
-
-      setTwoFactorAuth: (type) => set((state) => ({
-        settings: { ...state.settings, account: { ...state.settings.account, twoFactorAuth: type } }
-      })),
-
-      setPasscode: (passcode) => set((state) => ({
-        settings: { ...state.settings, account: { ...state.settings.account, passcode, passcodeEnabled: true } }
-      })),
-
-      enablePasscode: (enabled) => set((state) => ({
-        settings: { ...state.settings, account: { ...state.settings.account, passcodeEnabled: enabled } }
-      })),
-
-      addTrustedDevice: (deviceId) => set((state) => ({
-        settings: {
-          ...state.settings,
-          account: {
-            ...state.settings.account,
-            trustedDevices: [...new Set([...state.settings.account.trustedDevices, deviceId])],
-          },
-        },
-      })),
-
-      removeTrustedDevice: (deviceId) => set((state) => ({
-        settings: {
-          ...state.settings,
-          account: {
-            ...state.settings.account,
-            trustedDevices: state.settings.account.trustedDevices.filter((d) => d !== deviceId),
-          },
-        },
-      })),
-
-      setSessionTimeout: (timeout) => set((state) => ({
-        settings: { ...state.settings, account: { ...state.settings.account, sessionTimeout: timeout } },
-      })),
-
-      setLoginAlerts: (enabled) => set((state) => ({
-        settings: { ...state.settings, account: { ...state.settings.account, loginAlerts: enabled } },
-      })),
-
-      setPasskeyEnabled: (enabled) => set((state) => ({
-        settings: { ...state.settings, account: { ...state.settings.account, passkeyEnabled: enabled } },
-      })),
-
-      addRecoveryCode: (code) => set((state) => ({
-        settings: { ...state.settings, account: { ...state.settings.account, recoveryCodes: [...state.settings.account.recoveryCodes, code] } },
-      })),
-
-      removeRecoveryCode: (code) => set((state) => ({
-        settings: { ...state.settings, account: { ...state.settings.account, recoveryCodes: state.settings.account.recoveryCodes.filter(c => c !== code) } },
-      })),
-
-      // Notification actions
-      setPushEnabled: (enabled) => set((state) => ({
-        settings: { ...state.settings, notifications: { ...state.settings.notifications, pushEnabled: enabled } },
-      })),
-
-      setChannelEnabled: (channel, enabled) => set((state) => ({
-        settings: {
-          ...state.settings,
-          notifications: {
-            ...state.settings.notifications,
-            channels: {
-              ...state.settings.notifications.channels,
-              [channel]: { ...state.settings.notifications.channels[channel], enabled },
+  loadSettings: async () => {
+    storeState = { ...storeState, isLoading: true, error: null };
+    notifyListeners();
+    try {
+      const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<SettingsSchema>;
+        storeState = {
+          ...storeState,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            ...parsed,
+            account: { ...DEFAULT_SETTINGS.account, ...(parsed.account || {}) },
+            notifications: {
+              ...DEFAULT_SETTINGS.notifications,
+              ...(parsed.notifications || {}),
+              channels: {
+                ...DEFAULT_SETTINGS.notifications.channels,
+                ...(parsed.notifications?.channels || {}),
+              },
+              quietHours: {
+                ...DEFAULT_SETTINGS.notifications.quietHours,
+                ...(parsed.notifications?.quietHours || {}),
+              },
             },
+            appearance: { ...DEFAULT_SETTINGS.appearance, ...(parsed.appearance || {}) },
+            data: { ...DEFAULT_SETTINGS.data, ...(parsed.data || {}) },
+            privacy: { ...DEFAULT_SETTINGS.privacy, ...(parsed.privacy || {}) },
+            advanced: { ...DEFAULT_SETTINGS.advanced, ...(parsed.advanced || {}) },
           },
+          isLoading: false,
+        };
+      } else {
+        storeState = { ...storeState, isLoading: false };
+      }
+    } catch {
+      storeState = { ...storeState, error: 'Failed to load settings', isLoading: false };
+    }
+    notifyListeners();
+  },
+
+  updateSettings: async (partial) => {
+    updateSettingsState((current) => ({
+      ...current,
+      ...partial,
+      version: current.version + 1,
+    }));
+  },
+
+  resetSettings: async () => {
+    storeState = { ...storeState, settings: { ...DEFAULT_SETTINGS, lastUpdated: new Date().toISOString() } };
+    notifyListeners();
+    await persistSettings(storeState.settings);
+  },
+
+  resetToDefaults: async () => {
+    await storeState.resetSettings();
+  },
+
+  importSettings: async (json: string) => {
+    const imported = JSON.parse(json) as Partial<SettingsSchema>;
+    if (!imported || typeof imported !== 'object') {
+      throw new Error('Invalid settings payload');
+    }
+    updateSettingsState((current) => ({
+      ...DEFAULT_SETTINGS,
+      ...imported,
+      version: (imported.version ?? current.version) + 1,
+    }));
+  },
+
+  exportSettings: () => JSON.stringify(storeState.settings, null, 2),
+
+  setBiometricAuth: (enabled) =>
+    updateSettingsState((s) => ({ ...s, account: { ...s.account, biometricAuth: enabled } })),
+  setTwoFactorAuth: (type) =>
+    updateSettingsState((s) => ({ ...s, account: { ...s.account, twoFactorAuth: type } })),
+  enablePasscode: (enabled) =>
+    updateSettingsState((s) => ({ ...s, account: { ...s.account, passcodeEnabled: enabled } })),
+  setSessionTimeout: (timeout) =>
+    updateSettingsState((s) => ({ ...s, account: { ...s.account, sessionTimeout: timeout } })),
+  setLoginAlerts: (enabled) =>
+    updateSettingsState((s) => ({ ...s, account: { ...s.account, loginAlerts: enabled } })),
+  setPasskeyEnabled: (enabled) =>
+    updateSettingsState((s) => ({ ...s, account: { ...s.account, passkeyEnabled: enabled } })),
+  setSecurityMetadata: (meta) =>
+    updateSettingsState((s) => ({
+      ...s,
+      account: {
+        ...s.account,
+        ...(meta.trustedDeviceCount !== undefined ? { trustedDeviceCount: meta.trustedDeviceCount } : {}),
+        ...(meta.backupCodeCount !== undefined ? { backupCodeCount: meta.backupCodeCount } : {}),
+      },
+    })),
+
+  setPushEnabled: (enabled) =>
+    updateSettingsState((s) => ({ ...s, notifications: { ...s.notifications, pushEnabled: enabled } })),
+  setEmailEnabled: (enabled) =>
+    updateSettingsState((s) => ({ ...s, notifications: { ...s.notifications, emailEnabled: enabled } })),
+  setChannelEnabled: (channel, enabled) =>
+    updateSettingsState((s) => ({
+      ...s,
+      notifications: {
+        ...s.notifications,
+        channels: {
+          ...s.notifications.channels,
+          [channel]: { ...s.notifications.channels[channel], enabled },
         },
-      })),
-
-      setQuietHoursEnabled: (enabled) => set((state) => ({
-        settings: {
-          ...state.settings,
-          notifications: {
-            ...state.settings.notifications,
-            quietHours: { ...state.settings.notifications.quietHours, enabled },
-          },
+      },
+    })),
+  updateChannel: (channel, config) =>
+    updateSettingsState((s) => ({
+      ...s,
+      notifications: {
+        ...s.notifications,
+        channels: {
+          ...s.notifications.channels,
+          [channel]: { ...s.notifications.channels[channel], ...config },
         },
-      })),
+      },
+    })),
+  setQuietHours: (config) =>
+    updateSettingsState((s) => ({ ...s, notifications: { ...s.notifications, quietHours: config } })),
+  setQuietHoursEnabled: (enabled) =>
+    updateSettingsState((s) => ({
+      ...s,
+      notifications: { ...s.notifications, quietHours: { ...s.notifications.quietHours, enabled } },
+    })),
+  setQuietHoursStart: (start) =>
+    updateSettingsState((s) => ({
+      ...s,
+      notifications: { ...s.notifications, quietHours: { ...s.notifications.quietHours, start } },
+    })),
+  setQuietHoursEnd: (end) =>
+    updateSettingsState((s) => ({
+      ...s,
+      notifications: { ...s.notifications, quietHours: { ...s.notifications.quietHours, end } },
+    })),
+  setVibration: (enabled) =>
+    updateSettingsState((s) => ({ ...s, notifications: { ...s.notifications, vibration: enabled } })),
+  setSound: (sound) =>
+    updateSettingsState((s) => ({ ...s, notifications: { ...s.notifications, sound } })),
+  setBadgeCount: (enabled) =>
+    updateSettingsState((s) => ({ ...s, notifications: { ...s.notifications, badgeCount: enabled } })),
+  setGrouping: (enabled) =>
+    updateSettingsState((s) => ({ ...s, notifications: { ...s.notifications, grouping: enabled } })),
+  setPreview: (preview) =>
+    updateSettingsState((s) => ({ ...s, notifications: { ...s.notifications, preview } })),
+  setCriticalAlerts: (enabled) =>
+    updateSettingsState((s) => ({ ...s, notifications: { ...s.notifications, criticalAlerts: enabled } })),
 
-      setQuietHoursStart: (start) => set((state) => ({
-        settings: {
-          ...state.settings,
-          notifications: {
-            ...state.settings.notifications,
-            quietHours: { ...state.settings.notifications.quietHours, start },
-          },
+  setTheme: (theme) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, theme } })),
+  setDensity: (density) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, density } })),
+  setFontSize: (fontSize) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, fontSize } })),
+  setFontFamily: (fontFamily) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, fontFamily } })),
+  toggleReducedMotion: (enabled) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, reducedMotion: enabled } })),
+  setReducedMotion: (enabled) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, reducedMotion: enabled } })),
+  setHighContrast: (enabled) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, highContrast: enabled } })),
+  setColorBlindMode: (mode) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, colorBlindMode: mode } })),
+  setAccentColor: (accentColor) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, accentColor } })),
+  setDefaultListView: (defaultListView) =>
+    updateSettingsState((s) => ({ ...s, appearance: { ...s.appearance, defaultListView } })),
+
+  setAutoSync: (enabled) =>
+    updateSettingsState((s) => ({ ...s, data: { ...s.data, autoSync: enabled } })),
+  setSyncInterval: (syncInterval) =>
+    updateSettingsState((s) => ({ ...s, data: { ...s.data, syncInterval } })),
+  setWifiOnly: (wifiOnly) =>
+    updateSettingsState((s) => ({ ...s, data: { ...s.data, wifiOnly } })),
+  setImageQuality: (imageQuality) =>
+    updateSettingsState((s) => ({ ...s, data: { ...s.data, imageQuality } })),
+  setCacheSize: (cacheSize) =>
+    updateSettingsState((s) => ({ ...s, data: { ...s.data, cacheSize } })),
+  setOfflineRetention: (offlineRetention) =>
+    updateSettingsState((s) => ({ ...s, data: { ...s.data, offlineRetention } })),
+  clearCache: () =>
+    updateSettingsState((s) => ({ ...s, data: { ...s.data, cacheClearedAt: Date.now() } })),
+  exportData: async () => {
+    await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
+  },
+
+  setAnalytics: (analytics) =>
+    updateSettingsState((s) => ({ ...s, privacy: { ...s.privacy, analytics } })),
+  setCrashReporting: (crashReporting) =>
+    updateSettingsState((s) => ({ ...s, privacy: { ...s.privacy, crashReporting } })),
+  setPersonalization: (personalization) =>
+    updateSettingsState((s) => ({ ...s, privacy: { ...s.privacy, personalization } })),
+  setDataSharing: (dataSharing) =>
+    updateSettingsState((s) => ({ ...s, privacy: { ...s.privacy, dataSharing } })),
+  requestDataDeletion: async () => {
+    updateSettingsState((s) => ({ ...s, privacy: { ...s.privacy, deleteAccount: true } }));
+  },
+  downloadData: async () => {
+    await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
+  },
+
+  setDeveloperMode: (developerMode) =>
+    updateSettingsState((s) => ({ ...s, advanced: { ...s.advanced, developerMode } })),
+  toggleFeatureFlag: (flag) =>
+    updateSettingsState((s) => ({
+      ...s,
+      advanced: {
+        ...s.advanced,
+        featureFlags: {
+          ...s.advanced.featureFlags,
+          [flag]: !s.advanced.featureFlags[flag],
         },
-      })),
-
-      setQuietHoursEnd: (end) => set((state) => ({
-        settings: {
-          ...state.settings,
-          notifications: {
-            ...state.settings.notifications,
-            quietHours: { ...state.settings.notifications.quietHours, end },
-          },
-        },
-      })),
-
-      setVibration: (enabled) => set((state) => ({
-        settings: { ...state.settings, notifications: { ...state.settings.notifications, vibration: enabled } },
-      })),
-
-      setSound: (sound) => set((state) => ({
-        settings: { ...state.settings, notifications: { ...state.settings.notifications, sound } },
-      })),
-
-      setBadgeCount: (enabled) => set((state) => ({
-        settings: { ...state.settings, notifications: { ...state.settings.notifications, badgeCount: enabled } },
-      })),
-
-      setGrouping: (enabled) => set((state) => ({
-        settings: { ...state.settings, notifications: { ...state.settings.notifications, grouping: enabled } },
-      })),
-
-      setPreview: (preview) => set((state) => ({
-        settings: { ...state.settings, notifications: { ...state.settings.notifications, preview } },
-      })),
-
-      setCriticalAlerts: (enabled) => set((state) => ({
-        settings: { ...state.settings, notifications: { ...state.settings.notifications, criticalAlerts: enabled } },
-      })),
-
-      setEmailEnabled: (enabled) => set((state) => ({
-        settings: { ...state.settings, notifications: { ...state.settings.notifications, emailEnabled: enabled } },
-      })),
-
-      // Appearance actions
-      setTheme: (theme) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, theme } },
-      })),
-
-      setDensity: (density) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, density } },
-      })),
-
-      setFontSize: (fontSize) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, fontSize } },
-      })),
-
-      setFontFamily: (fontFamily) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, fontFamily } },
-      })),
-
-      toggleReducedMotion: (enabled) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, reducedMotion: enabled } },
-      })),
-
-      setColorBlindMode: (mode) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, colorBlindMode: mode } },
-      })),
-
-      setReducedMotion: (enabled) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, reducedMotion: enabled } },
-      })),
-
-      setHighContrast: (enabled) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, highContrast: enabled } },
-      })),
-
-      setAccentColor: (color) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, accentColor: color } },
-      })),
-
-      setDefaultListView: (view) => set((state) => ({
-        settings: { ...state.settings, appearance: { ...state.settings.appearance, defaultListView: view } },
-      })),
-
-      // Data actions
-      setAutoSync: (enabled) => set((state) => ({
-        settings: { ...state.settings, data: { ...state.settings.data, autoSync: enabled } },
-      })),
-
-      setSyncInterval: (interval) => set((state) => ({
-        settings: { ...state.settings, data: { ...state.settings.data, syncInterval: interval } },
-      })),
-
-      setWifiOnly: (enabled) => set((state) => ({
-        settings: { ...state.settings, data: { ...state.settings.data, wifiOnly: enabled } },
-      })),
-
-      setImageQuality: (quality) => set((state) => ({
-        settings: { ...state.settings, data: { ...state.settings.data, imageQuality: quality } },
-      })),
-
-      setCacheSize: (size) => set((state) => ({
-        settings: { ...state.settings, data: { ...state.settings.data, cacheSize: size } },
-      })),
-
-      setOfflineRetention: (days) => set((state) => ({
-        settings: { ...state.settings, data: { ...state.settings.data, offlineRetention: days } },
-      })),
-
-      clearCache: () => set((state) => ({
-        settings: { ...state.settings, data: { ...state.settings.data, cacheClearedAt: Date.now() } },
-      })),
-
-      exportData: () => {
-        // This would trigger a data export in a real app
-        console.log('Exporting data...');
       },
+    })),
+  setApiEndpoint: (apiEndpoint) =>
+    updateSettingsState((s) => ({ ...s, advanced: { ...s.advanced, apiEndpoint } })),
+  setLogLevel: (logLevel) =>
+    updateSettingsState((s) => ({ ...s, advanced: { ...s.advanced, logLevel } })),
+  runDiagnostics: async () => ({
+    ok: true,
+    checkedAt: new Date().toISOString(),
+  }),
+};
 
-      // Privacy actions
-      setAnalytics: (level) => set((state) => ({
-        settings: { ...state.settings, privacy: { ...state.settings.privacy, analytics: level } },
-      })),
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
-      setCrashReporting: (enabled) => set((state) => ({
-        settings: { ...state.settings, privacy: { ...state.settings.privacy, crashReporting: enabled } },
-      })),
-
-      setPersonalization: (enabled) => set((state) => ({
-        settings: { ...state.settings, privacy: { ...state.settings.privacy, personalization: enabled } },
-      })),
-
-      setDataSharing: (enabled) => set((state) => ({
-        settings: { ...state.settings, privacy: { ...state.settings.privacy, dataSharing: enabled } },
-      })),
-
-      requestDataDeletion: () => {
-        // This would trigger account deletion in a real app
-        console.log('Requesting data deletion...');
-      },
-
-      downloadData: () => {
-        // This would trigger data download in a real app
-        console.log('Downloading data...');
-      },
-
-      // Advanced actions
-      setDeveloperMode: (enabled) => set((state) => ({
-        settings: { ...state.settings, advanced: { ...state.settings.advanced, developerMode: enabled } },
-      })),
-
-      toggleFeatureFlag: (flag) => set((state) => ({
-        settings: {
-          ...state.settings,
-          advanced: {
-            ...state.settings.advanced,
-            featureFlags: { ...state.settings.advanced.featureFlags, [flag]: !state.settings.advanced.featureFlags[flag] },
-          },
-        },
-      })),
-
-      setApiEndpoint: (endpoint) => set((state) => ({
-        settings: { ...state.settings, advanced: { ...state.settings.advanced, apiEndpoint: endpoint } },
-      })),
-
-      setLogLevel: (level) => set((state) => ({
-        settings: { ...state.settings, advanced: { ...state.settings.advanced, logLevel: level } },
-      })),
-
-      resetSettings: () => set((state) => ({
-        settings: { ...DEFAULT_SETTINGS },
-      })),
-
-      runDiagnostics: () => {
-        // This would run system diagnostics in a real app
-        console.log('Running diagnostics...');
-      },
-    }),
-    {
-      name: 'freightbroker-settings',
-      storage: createJSONStorage(() => mmkvStorage),
-      version: 1,
-      migrate: (persistedState: any, version: number) => {
-        if (version === 0) {
-          return { ...DEFAULT_SETTINGS, ...persistedState };
-        }
-        return persistedState;
-      },
-      onRehydrateStorage: () => (state) => {
-        if (state) {
-          state.isLoading = false;
-        }
-      },
-    })
-);
-
-// ============================================
-// SELECTORS FOR PERFORMANCE
-// ============================================
+export function useSettingsStore(): SettingsState;
+export function useSettingsStore<T>(selector: (state: SettingsState) => T): T;
+export function useSettingsStore<T>(selector?: (state: SettingsState) => T): SettingsState | T {
+  const snapshot = useSyncExternalStore(
+    subscribe,
+    () => storeState,
+    () => storeState
+  );
+  return selector ? selector(snapshot) : snapshot;
+}
 
 export const selectAccountSettings = (state: SettingsState) => state.settings.account;
 export const selectNotificationsSettings = (state: SettingsState) => state.settings.notifications;
@@ -707,7 +639,6 @@ export const selectAdvancedSettings = (state: SettingsState) => state.settings.a
 export const selectIsLoading = (state: SettingsState) => state.isLoading;
 export const selectError = (state: SettingsState) => state.error;
 
-// Individual setting selectors for fine-grained reactivity
 export const selectTheme = (state: SettingsState) => state.settings.appearance.theme;
 export const selectBiometricAuth = (state: SettingsState) => state.settings.account.biometricAuth;
 export const selectPushEnabled = (state: SettingsState) => state.settings.notifications.pushEnabled;

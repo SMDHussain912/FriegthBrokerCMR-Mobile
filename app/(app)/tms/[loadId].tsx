@@ -21,7 +21,7 @@ import {
 import { tmsApi, type Financials, type LoadStatus, type Stop, type Tender, type LoadEvent } from '@/components/api';
 import { DataPoint, StatusBadge, styles } from '@/components/ui';
 
-const STOP_TRANSITIONS = {
+const STOP_TRANSITIONS: Record<Stop['status'], Stop['status'][]> = {
   pending: ['arrived', 'skipped'],
   arrived: ['departed', 'skipped'],
   departed: ['completed'],
@@ -107,7 +107,8 @@ export default function TmsLoadScreen() {
   async function handleTenderRespond(tenderId: string, response: 'accepted' | 'rejected') {
     if (!id || !token) return;
     try {
-      await tmsApi.respondToTender(id, tenderId, response, token);
+      const status = response === 'accepted' ? 'accepted' : 'rejected';
+      await tmsApi.updateTenderStatus(tenderId, { status }, token);
       loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to respond to tender.');
@@ -117,7 +118,7 @@ export default function TmsLoadScreen() {
   async function handleStopTransition(stopId: string, newStatus: Stop['status']) {
     if (!id || !token) return;
     try {
-      await tmsApi.updateStopStatus(id, stopId, newStatus, token);
+      await tmsApi.setStopStatus(stopId, { status: newStatus }, token);
       loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to update stop status.');
@@ -127,7 +128,7 @@ export default function TmsLoadScreen() {
   async function handleLoadStatusUpdate(newStatus: LoadStatus) {
     if (!id || !token) return;
     try {
-      await tmsApi.updateLoadStatus(id, newStatus, token);
+      await tmsApi.updateLoadStatus(id, { status: newStatus }, token);
       loadData();
     } catch (err: any) {
       setError(err?.message || 'Failed to update load status.');
@@ -150,7 +151,7 @@ export default function TmsLoadScreen() {
     setSavingFinancials(true);
     setError(null);
     try {
-      await tmsApi.saveFinancials(id, {
+      await tmsApi.updateFinancials(id, {
         customerRate,
         carrierCost,
         accessorials,
@@ -239,7 +240,7 @@ export default function TmsLoadScreen() {
             ) : (
               <FlatList
                 data={stops}
-                keyExtractor={(s) => s.id}
+                keyExtractor={(s) => s._id || s.id || ''}
                 renderItem={({ item }) => (
                   <View style={styles.stopCard}>
                     <View style={styles.stopHeader}>
@@ -258,7 +259,7 @@ export default function TmsLoadScreen() {
                         {STOP_TRANSITIONS[item.status].map((next) => (
                           <Pressable
                             key={next}
-                            onPress={() => handleStopTransition(item.id, next)}
+                            onPress={() => handleStopTransition(item._id || item.id || '', next)}
                             style={styles.stopActionButton}
                           >
                             <Text style={styles.stopActionLabel}>{next.charAt(0).toUpperCase() + next.slice(1)}</Text>
@@ -303,7 +304,7 @@ export default function TmsLoadScreen() {
             ) : (
               <FlatList
                 data={tenders}
-                keyExtractor={(t) => t.id}
+                keyExtractor={(t) => t._id || t.id || ''}
                 renderItem={({ item }) => (
                   <View style={styles.tenderCard}>
                     <View style={styles.tenderHeader}>
@@ -314,13 +315,13 @@ export default function TmsLoadScreen() {
                     {item.status === 'pending' && (
                       <View style={styles.tenderActions}>
                         <Pressable
-                          onPress={() => handleTenderRespond(item.id, 'accepted')}
+                          onPress={() => handleTenderRespond(item._id || item.id || '', 'accepted')}
                           style={styles.primaryButton}
                         >
                           <Text style={styles.primaryButtonText}>Accept</Text>
                         </Pressable>
                         <Pressable
-                          onPress={() => handleTenderRespond(item.id, 'rejected')}
+                          onPress={() => handleTenderRespond(item._id || item.id || '', 'rejected')}
                           style={styles.dangerButton}
                         >
                           <Text style={styles.primaryButtonText}>Reject</Text>
@@ -343,7 +344,7 @@ export default function TmsLoadScreen() {
             ) : (
               <FlatList
                 data={events}
-                keyExtractor={(e) => e.id}
+                keyExtractor={(e) => e._id || e.id || ''}
                 renderItem={({ item }) => (
                   <View style={styles.eventCard}>
                     <Text style={styles.eventSummary}>{item.summary}</Text>
@@ -353,7 +354,7 @@ export default function TmsLoadScreen() {
                       </Text>
                     )}
                     <Text style={styles.eventMeta}>
-                      {new Date(item.occurredAt).toLocaleString()} {item.actorRole ?? 'System'}
+                      {item.occurredAt ? new Date(item.occurredAt).toLocaleString() : 'Unknown date'} {item.actorRole ?? 'System'}
                     </Text>
                   </View>
                 )}
@@ -378,7 +379,7 @@ export default function TmsLoadScreen() {
                   <DataPoint
                     label='Margin'
                     value={formatMoney(financials.margin)}
-                    tone={marginTone(financials.marginPct).tone}
+                    mono={marginTone(financials.marginPct).tone === 'success'}
                   />
                   <DataPoint label='Margin %' value={financials.marginPct.toFixed(2) + '%'} />
                 </View>

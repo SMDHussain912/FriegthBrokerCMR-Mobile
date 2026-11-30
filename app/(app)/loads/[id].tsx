@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { CameraView, useCameraPermissions } from "expo-camera";
 import { useAuth } from "@/components/AuthContext";
-import { carriersApi, loadsApi, type Carrier, type Load } from "@/components/api";
+import { carriersApi, loadsApi, workflowApi, ApiError, type Carrier, type Load, type LoadStatus } from "@/components/api";
+import { enqueueMutation } from "@/services/offlineSync";
 import { DataPoint, StatusBadge, styles } from "@/components/ui";
 
 /**
@@ -23,6 +25,12 @@ export default function LoadDetailScreen() {
   const [selectedCarrierId, setSelectedCarrierId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [assigning, setAssigning] = useState(false);
+  const [updatingWorkflow, setUpdatingWorkflow] = useState(false);
+  const [signedBy, setSignedBy] = useState("");
+  const [podUri, setPodUri] = useState("");
+  const [showCamera, setShowCamera] = useState(false);
+  const [permission, requestPermission] = useCameraPermissions();
+  const cameraRef = useRef<CameraView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -79,6 +87,90 @@ export default function LoadDetailScreen() {
       setError(err?.message || "Assignment failed.");
     } finally {
       setAssigning(false);
+    }
+  }
+
+  async function handleAdvanceStatus(nextStatus: LoadStatus) {
+    if (!load || !token || updatingWorkflow) return;
+    setUpdatingWorkflow(true);
+    setError(null);
+    setSuccess(null);
+    const idempKey = `mob-status-${load._id}-${nextStatus}`;
+    try {
+      const res = await workflowApi.updateStatus(load._id, { status: nextStatus }, token, idempKey);
+      if (res?.load) setLoad(res.load);
+      setSuccess(`Status updated to ${nextStatus.replace(/_/g, " ")}.`);
+    } catch (err: any) {
+      if (err instanceof ApiError && (err.status === 503 || err.status === 0)) {
+        await enqueueMutation({
+          method: "PATCH",
+          path: `/api/workflow/loads/${encodeURIComponent(load._id)}/status`,
+          body: { status: nextStatus },
+          idempotencyKey: idempKey,
+        });
+        setSuccess(`Offline: queued status update (${nextStatus}) for sync.`);
+      } else {
+        setError(err?.message || "Status update failed.");
+      }
+    } finally {
+      setUpdatingWorkflow(false);
+    }
+  }
+
+  async function handleCapturePodPhoto() {
+    if (!permission?.granted) {
+      const res = await requestPermission();
+      if (!res.granted) {
+        setError("Camera permission is required to photograph POD documents.");
+        return;
+      }
+    }
+    setShowCamera(true);
+  }
+
+  async function handleSnapPicture() {
+    try {
+      const pic = await cameraRef.current?.takePictureAsync({ quality: 0.7 });
+      if (pic?.uri) {
+        setPodUri(pic.uri);
+        setShowCamera(false);
+      }
+    } catch {
+      setError("Failed to capture POD image.");
+    }
+  }
+
+  async function handleSubmitPod() {
+    if (!load || !token || updatingWorkflow) return;
+    if (!signedBy.trim()) {
+      setError("Receiver signature name is required for POD.");
+      return;
+    }
+    setUpdatingWorkflow(true);
+    setError(null);
+    setSuccess(null);
+    const body = { signedBy: signedBy.trim(), documentUri: podUri.trim() || undefined, conditionAtDelivery: "GOOD" };
+    const idempKey = `mob-pod-${load._id}`;
+    try {
+      const res = await workflowApi.recordPod(load._id, body, token, idempKey);
+      if (res?.load) setLoad(res.load);
+      setSuccess("Proof of delivery submitted.");
+      setSignedBy("");
+      setPodUri("");
+    } catch (err: any) {
+      if (err instanceof ApiError && (err.status === 503 || err.status === 0)) {
+        await enqueueMutation({
+          method: "POST",
+          path: `/api/workflow/loads/${encodeURIComponent(load._id)}/pod`,
+          body,
+          idempotencyKey: idempKey,
+        });
+        setSuccess("Offline: POD queued with idempotency protection for automatic sync.");
+      } else {
+        setError(err?.message || "Failed to record POD.");
+      }
+    } finally {
+      setUpdatingWorkflow(false);
     }
   }
 
@@ -209,6 +301,74 @@ export default function LoadDetailScreen() {
           >
             <Text style={styles.primaryButtonText}>
               {assigning ? "Assigning…" : "Accept & assign carrier"}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {["ASSIGNED", "DISPATCHED", "PICKED_UP", "IN_TRANSIT"].includes(load.status) ? (
+        <View style={styles.card}>
+          <Text style={styles.title}>Driver & Transit Updates</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+            {(
+              ({
+                ASSIGNED: ["DISPATCHED"],
+                DISPATCHED: ["PICKED_UP", "IN_TRANSIT"],
+                PICKED_UP: ["IN_TRANSIT", "DELIVERED"],
+                IN_TRANSIT: ["DELIVERED"],
+              } as Partial<Record<LoadStatus, LoadStatus[]>>)[load.status] || []
+            ).map((next) => (
+              <Pressable
+                key={next}
+                style={[styles.primaryButton, { marginTop: 0, paddingHorizontal: 14 }, updatingWorkflow ? styles.primaryButtonDisabled : null]}
+                disabled={updatingWorkflow}
+                onPress={() => handleAdvanceStatus(next as LoadStatus)}
+              >
+                <Text style={styles.primaryButtonText}>Mark {next.replace(/_/g, " ")}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {["DELIVERED", "IN_TRANSIT", "PICKED_UP"].includes(load.status) ? (
+        <View style={styles.card}>
+          <Text style={styles.title}>Proof of Delivery (POD)</Text>
+          <Text style={[styles.subtitle, { marginTop: 4, marginBottom: 12 }]}>
+            Capture delivery photo and receiver sign-off.
+          </Text>
+
+          {showCamera ? (
+            <View style={{ height: 220, borderRadius: 10, overflow: "hidden", marginBottom: 12 }}>
+              <CameraView ref={cameraRef} style={{ flex: 1 }} facing="back" />
+              <Pressable style={[styles.primaryButton, { marginTop: 8 }]} onPress={handleSnapPicture}>
+                <Text style={styles.primaryButtonText}>Capture POD Photo</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Pressable style={[styles.secondaryButton, { marginBottom: 12 }]} onPress={handleCapturePodPhoto}>
+              <Text style={styles.secondaryButtonText}>
+                {podUri ? `Photo attached (${podUri.slice(-18)})` : "Open Camera for POD"}
+              </Text>
+            </Pressable>
+          )}
+
+          <Text style={styles.label}>Signed by (receiver name)</Text>
+          <TextInput
+            style={styles.input}
+            value={signedBy}
+            onChangeText={setSignedBy}
+            placeholder="Receiver full name"
+            placeholderTextColor="#5b6b87"
+          />
+
+          <Pressable
+            style={[styles.primaryButton, updatingWorkflow ? styles.primaryButtonDisabled : null]}
+            disabled={updatingWorkflow}
+            onPress={handleSubmitPod}
+          >
+            <Text style={styles.primaryButtonText}>
+              {updatingWorkflow ? "Submitting…" : "Submit POD"}
             </Text>
           </Pressable>
         </View>
